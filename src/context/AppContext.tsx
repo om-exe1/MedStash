@@ -156,7 +156,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [pharmacies, setPharmacies] = useState<Pharmacy[]>(() => {
     try {
       const stored = localStorage.getItem("medstash_pharmacies_v2") || localStorage.getItem("medfinder_pharmacies_v2");
-      if (stored) return JSON.parse(stored);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const sample = parsed[0];
+          // If stored inventory doesn't cover all medicines in catalog, upgrade to fresh data
+          if (sample && sample.inventory && Object.keys(sample.inventory).length >= medicines.length) {
+            return parsed;
+          }
+        }
+      }
       return initialPharmacies;
     } catch {
       return initialPharmacies;
@@ -251,7 +260,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [medicinesList, setMedicinesList] = useState<Medicine[]>(() => {
     try {
       const stored = localStorage.getItem("medstash_medicines_v2");
-      return stored ? JSON.parse(stored) : medicines;
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length >= medicines.length) {
+          return parsed;
+        }
+      }
+      return medicines;
     } catch {
       return medicines;
     }
@@ -299,7 +314,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     try {
-      const pharms = await api.getPharmacies();
+      const pharms = await api.getNearbyPharmacies(userLocation.lat, userLocation.lng, 5.0);
       if (pharms && pharms.length > 0) {
         setPharmacies(pharms);
       }

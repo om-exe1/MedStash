@@ -404,6 +404,24 @@ export const Dashboard: React.FC = () => {
               </div>
             </div>
 
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="btn-outline text-xs py-2 flex items-center justify-center gap-1 font-medium"
+              >
+                Print / Save Pass
+              </button>
+              <a
+                href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(selectedPass.pharmacyAddress || selectedPass.pharmacyName)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-outline text-xs py-2 flex items-center justify-center gap-1 font-medium"
+              >
+                Directions &rarr;
+              </a>
+            </div>
+
             <button
               type="button"
               onClick={() => setSelectedPass(null)}

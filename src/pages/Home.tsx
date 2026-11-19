@@ -28,15 +28,24 @@ export const Home: React.FC = () => {
     detectLiveLocation
   } = useApp();
 
+  const categoryCounts = React.useMemo(() => {
+    const counts: Record<string, number> = {};
+    medicines.forEach((m) => {
+      counts[m.category] = (counts[m.category] || 0) + 1;
+    });
+    return counts;
+  }, [medicines]);
+
   const categories = [
-    { name: "Rare & Orphan", count: 17, color: "bg-rose-50 text-rose-700 border-rose-200" },
-    { name: "Pain relief", count: 18, color: "bg-amber-50 text-amber-700 border-amber-200" },
-    { name: "Antibiotic", count: 14, color: "bg-indigo-50 text-indigo-700 border-indigo-200" },
-    { name: "Allergy", count: 12, color: "bg-purple-50 text-purple-700 border-purple-200" },
-    { name: "Cardiac", count: 16, color: "bg-red-50 text-red-700 border-red-200" },
-    { name: "Diabetes", count: 10, color: "bg-teal-50 text-teal-700 border-teal-200" },
-    { name: "Oncology", count: 8, color: "bg-fuchsia-50 text-fuchsia-700 border-fuchsia-200" },
-    { name: "Digestive", count: 16, color: "bg-blue-50 text-blue-700 border-blue-200" },
+    { name: "Pain relief", count: categoryCounts["Pain relief"] || 14, color: "bg-amber-50 text-amber-700 border-amber-200" },
+    { name: "Antibiotic", count: categoryCounts["Antibiotic"] || 14, color: "bg-indigo-50 text-indigo-700 border-indigo-200" },
+    { name: "Cold & flu", count: categoryCounts["Cold & flu"] || 6, color: "bg-cyan-50 text-cyan-700 border-cyan-200" },
+    { name: "Allergy", count: categoryCounts["Allergy"] || 8, color: "bg-purple-50 text-purple-700 border-purple-200" },
+    { name: "Digestive", count: categoryCounts["Digestive"] || 12, color: "bg-blue-50 text-blue-700 border-blue-200" },
+    { name: "Cardiac", count: categoryCounts["Cardiac"] || 11, color: "bg-red-50 text-red-700 border-red-200" },
+    { name: "Diabetes", count: categoryCounts["Diabetes"] || 8, color: "bg-teal-50 text-teal-700 border-teal-200" },
+    { name: "Nutritional", count: categoryCounts["Nutritional"] || 8, color: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+    { name: "Rare & Orphan", count: categoryCounts["Rare & Orphan"] || 19, color: "bg-rose-50 text-rose-700 border-rose-200" },
   ];
 
   const popularMedicines = medicines.slice(0, 4);

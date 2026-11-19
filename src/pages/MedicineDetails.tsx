@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { useParams, Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -9,14 +9,18 @@ import {
   FileText,
   AlertCircle,
   Pill,
-  Info
+  Info,
+  Sparkles,
+  TrendingDown,
+  Navigation
 } from "lucide-react";
 import { PharmacyCard } from "../components/PharmacyCard";
 import { useApp } from "../context/AppContext";
+import { haversineDistance } from "../services/api";
 
 export const MedicineDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const { medicines, pharmacies, isMedicineSaved, toggleSaveMedicine } = useApp();
+  const { medicines, pharmacies, isMedicineSaved, toggleSaveMedicine, userLocation, locationName } = useApp();
 
   const [sortOption, setSortOption] = useState<"price" | "distance" | "rating">("price");
 
@@ -39,18 +43,39 @@ export const MedicineDetails: React.FC = () => {
 
   const saved = isMedicineSaved(medicine.id);
 
-  // Pharmacies that carry this medicine sorted
-  const sortedPharmacies = [...pharmacies].sort((a, b) => {
-    const stockA = a.inventory[medicine.id]?.price || 999;
-    const stockB = b.inventory[medicine.id]?.price || 999;
-    if (sortOption === "price") return stockA - stockB;
-    if (sortOption === "distance") return a.distance - b.distance;
-    return b.rating - a.rating;
-  });
+  // Recalculate pinpoint distances from userLocation and sort pharmacies
+  const sortedPharmacies = useMemo(() => {
+    const list = pharmacies.map((p) => {
+      const dist =
+        p.lat && p.lng && userLocation
+          ? haversineDistance(userLocation.lat, userLocation.lng, p.lat, p.lng)
+          : p.distance || 0.8;
+      return {
+        ...p,
+        distance: dist,
+        distanceText: `${dist} km away`
+      };
+    });
 
-  const lowestPrice = Math.min(
-    ...pharmacies.map((p) => p.inventory[medicine.id]?.price ?? medicine.basePrice)
-  );
+    return list.sort((a, b) => {
+      const stockA = a.inventory?.[medicine.id]?.price ?? medicine.basePrice;
+      const stockB = b.inventory?.[medicine.id]?.price ?? medicine.basePrice;
+      if (sortOption === "price") return stockA - stockB;
+      if (sortOption === "distance") return a.distance - b.distance;
+      return b.rating - a.rating;
+    });
+  }, [pharmacies, medicine, userLocation, sortOption]);
+
+  const lowestPrice = useMemo(() => {
+    const prices = sortedPharmacies.map(
+      (p) => p.inventory?.[medicine.id]?.price ?? medicine.basePrice
+    );
+    return prices.length > 0 ? Math.min(...prices) : medicine.basePrice;
+  }, [sortedPharmacies, medicine]);
+
+  // Generic alternative pricing estimate (Jan Aushadhi provides 50-70% savings)
+  const genericPriceEstimate = Math.max(10, Math.round(medicine.basePrice * 0.45));
+  const estimatedSavingsPercent = Math.round(((medicine.basePrice - genericPriceEstimate) / medicine.basePrice) * 100);
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
@@ -99,7 +124,7 @@ export const MedicineDetails: React.FC = () => {
               </h1>
 
               <p className="text-sm text-gray-600">
-                Active Chemical Salt: <strong>{medicine.generic}</strong> · Strength: <strong>{medicine.strength}</strong>
+                Active Chemical Salt: <strong className="text-gray-900">{medicine.generic}</strong> · Strength: <strong className="text-gray-900">{medicine.strength}</strong>
               </p>
 
               <p className="text-xs sm:text-sm text-gray-600 leading-relaxed max-w-2xl pt-1">
@@ -113,7 +138,7 @@ export const MedicineDetails: React.FC = () => {
             <div className="text-left md:text-right">
               <span className="text-xs text-gray-500 block">Counter Price From</span>
               <span className="text-2xl sm:text-3xl font-bold text-teal-700">₹{lowestPrice}</span>
-              <span className="text-[11px] text-gray-400 block">across {pharmacies.length} nearby stores</span>
+              <span className="text-[11px] text-gray-400 block">across {sortedPharmacies.length} nearby stores</span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -132,19 +157,44 @@ export const MedicineDetails: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* High-Value Feature: Generic Molecule Alternative Recommender */}
+        <div className="mt-6 pt-5 border-t border-gray-100 bg-emerald-50/50 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-emerald-100">
+          <div className="flex items-start gap-3">
+            <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+              <TrendingDown size={18} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h4 className="text-xs font-bold text-emerald-900 uppercase tracking-wider">
+                  Generic Molecule Alternative Option
+                </h4>
+                <span className="text-[10px] bg-emerald-200/80 text-emerald-900 font-bold px-2 py-0.5 rounded-full">
+                  Save ~{estimatedSavingsPercent}%
+                </span>
+              </div>
+              <p className="text-xs text-gray-600 mt-0.5">
+                Generic <strong>{medicine.generic}</strong> ({medicine.strength}) provides the exact same therapeutic bio-equivalence at government Jan Aushadhi counters for ~<strong>₹{genericPriceEstimate}</strong>.
+              </p>
+            </div>
+          </div>
+          <span className="text-[11px] text-emerald-800 font-semibold bg-emerald-100/60 px-2.5 py-1.5 rounded-lg whitespace-nowrap self-start sm:self-center">
+            Ask chemist for generic salt
+          </span>
+        </div>
       </section>
 
       {/* Two Column Layout: Available Stores + Clinical Details */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Column: Stores Carrying this Medicine */}
         <div className="lg:col-span-8 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <div>
               <h2 className="text-lg font-bold text-gray-900">
-                Nearby Stores Carrying {medicine.name}
+                Pharmacies Carrying {medicine.name}
               </h2>
               <span className="text-xs text-gray-500">
-                Compare local counter prices and reserve for 24 hours.
+                Near <strong>{locationName}</strong> · Compare counter prices and reserve for free pickup.
               </span>
             </div>
 
@@ -153,11 +203,11 @@ export const MedicineDetails: React.FC = () => {
               <select
                 value={sortOption}
                 onChange={(e) => setSortOption(e.target.value as any)}
-                className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg text-xs text-gray-700"
+                className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg text-xs text-gray-700 font-medium"
               >
-                <option value="price">Lowest Price</option>
+                <option value="price">Lowest Counter Price</option>
                 <option value="distance">Nearest Distance</option>
-                <option value="rating">Top Rated</option>
+                <option value="rating">Top Rated Chemist</option>
               </select>
             </div>
           </div>

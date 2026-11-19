@@ -18,11 +18,12 @@ import {
   ExternalLink,
   CheckCircle2,
   AlertCircle,
-  ShoppingBag
+  ShoppingBag,
+  Moon
 } from "lucide-react";
 import { Pharmacy, Medicine } from "../data/mockData";
 import { useApp } from "../context/AppContext";
-import { api } from "../services/api";
+import { api, haversineDistance } from "../services/api";
 
 export const MapPage: React.FC = () => {
   const {
@@ -67,7 +68,7 @@ export const MapPage: React.FC = () => {
   const [activeMedicineId, setActiveMedicineId] = useState<string>(medicines[0]?.id || "dolo-650");
   const activeMedicine = medicines.find((m) => m.id === activeMedicineId) || medicines[0];
 
-  // 1. Initialize Leaflet Map
+  // 1. Initialize Leaflet Map with robust ResizeObserver to eliminate gray-out bug
   useEffect(() => {
     if (!mapContainerRef.current) return;
     if (mapInstanceRef.current) return;
@@ -90,12 +91,20 @@ export const MapPage: React.FC = () => {
     markersLayerRef.current = L.layerGroup().addTo(map);
     mapInstanceRef.current = map;
 
-    // Fix map sizing after render
+    // Fix map sizing via ResizeObserver so Leaflet never gets stuck with gray canvas
+    const resizeObserver = new ResizeObserver(() => {
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.invalidateSize();
+      }
+    });
+    resizeObserver.observe(mapContainerRef.current);
+
     setTimeout(() => {
       map.invalidateSize();
-    }, 200);
+    }, 250);
 
     return () => {
+      resizeObserver.disconnect();
       map.remove();
       mapInstanceRef.current = null;
     };
@@ -110,28 +119,38 @@ export const MapPage: React.FC = () => {
         setNearbyPharmacies(data);
         setSelectedPharmacy(data[0]);
       } else {
-        // Fallback to default pharmacies with recalculated distances
         setNearbyPharmacies(defaultPharmacies);
         if (defaultPharmacies.length > 0) setSelectedPharmacy(defaultPharmacies[0]);
       }
     } catch (err) {
-      console.warn("Could not fetch Overpass pharmacies, using active catalog", err);
+      console.warn("Could not fetch pharmacies, using active catalog", err);
       setNearbyPharmacies(defaultPharmacies);
       if (defaultPharmacies.length > 0) setSelectedPharmacy(defaultPharmacies[0]);
     } finally {
       setIsLoadingStores(false);
+      if (mapInstanceRef.current) {
+        setTimeout(() => mapInstanceRef.current?.invalidateSize(), 200);
+      }
     }
   };
 
   // 3. User GPS Geolocation handler - triggers global live location tracking
   const handleLocateMe = async () => {
     await detectLiveLocation(true);
+    if (mapInstanceRef.current) {
+      setTimeout(() => {
+        mapInstanceRef.current?.invalidateSize();
+      }, 500);
+    }
   };
 
-  // Smoothly pan map when userLocation updates
+  // Smoothly pan map when userLocation updates and ensure tile re-invalidation
   useEffect(() => {
     if (mapInstanceRef.current && userLocation.lat && userLocation.lng) {
       mapInstanceRef.current.flyTo([userLocation.lat, userLocation.lng], 14, { duration: 1.2 });
+      setTimeout(() => {
+        mapInstanceRef.current?.invalidateSize();
+      }, 1300);
     }
   }, [userLocation.lat, userLocation.lng]);
 
@@ -155,6 +174,7 @@ export const MapPage: React.FC = () => {
 
           if (mapInstanceRef.current) {
             mapInstanceRef.current.flyTo([targetLat, targetLng], 14, { duration: 1.2 });
+            setTimeout(() => mapInstanceRef.current?.invalidateSize(), 1300);
           }
 
           addToast("Area Located", `Showing pharmacies around ${data[0].display_name.split(",")[0]}.`, "success");
@@ -229,8 +249,8 @@ export const MapPage: React.FC = () => {
       const isSelected = selectedPharmacy?.id === pharmacy.id;
 
       // Price for active medicine
-      const price = pharmacy.inventory[activeMedicineId]?.price ?? activeMedicine?.basePrice ?? 35;
-      const stock = pharmacy.inventory[activeMedicineId]?.status || "Available";
+      const price = pharmacy.inventory?.[activeMedicineId]?.price ?? activeMedicine?.basePrice ?? 35;
+      const stock = pharmacy.inventory?.[activeMedicineId]?.status || "Available";
       const isOutOfStock = stock === "Out of stock";
 
       const markerHtml = `
@@ -253,11 +273,11 @@ export const MapPage: React.FC = () => {
       const storeIcon = L.divIcon({
         className: "custom-store-marker",
         html: markerHtml,
-        iconSize: [80, 40],
-        iconAnchor: [40, 20],
+        iconSize: [90, 44],
+        iconAnchor: [45, 22],
       });
 
-      const marker = L.marker([pLat, pLng], { icon: storeIcon, zIndexOffset: isSelected ? 500 : 100 })
+      L.marker([pLat, pLng], { icon: storeIcon, zIndexOffset: isSelected ? 500 : 100 })
         .addTo(markersLayer)
         .on("click", () => {
           setSelectedPharmacy(pharmacy);
@@ -359,7 +379,7 @@ export const MapPage: React.FC = () => {
                 : "bg-gray-50 text-gray-700 hover:bg-gray-100"
             }`}
           >
-            <Clock size={12} /> Open 24/7
+            <Clock size={12} /> Open 24/7 (Night SOS)
           </button>
 
           <button
@@ -376,13 +396,13 @@ export const MapPage: React.FC = () => {
         </div>
 
         {/* Medicine Price Tracker & Radius Selector */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-1.5 text-xs text-gray-600">
             <span>Tracking Pin Price:</span>
             <select
               value={activeMedicineId}
               onChange={(e) => setActiveMedicineId(e.target.value)}
-              className="px-2 py-1 bg-gray-50 border border-gray-200 rounded text-xs font-semibold text-gray-900"
+              className="px-2 py-1 bg-gray-50 border border-gray-200 rounded text-xs font-semibold text-gray-900 max-w-[200px] truncate"
             >
               {medicines.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -406,6 +426,7 @@ export const MapPage: React.FC = () => {
               <option value="2.0">2 km</option>
               <option value="5.0">5 km</option>
               <option value="10.0">10 km</option>
+              <option value="20.0">20 km</option>
             </select>
           </div>
         </div>
@@ -422,7 +443,7 @@ export const MapPage: React.FC = () => {
           />
 
           {/* Map Overlay Indicator */}
-          <div className="absolute top-3 left-3 z-20 bg-white/90 backdrop-blur-xs border border-gray-200 px-3 py-1.5 rounded-lg shadow-sm text-xs flex items-center gap-2">
+          <div className="absolute top-3 left-3 z-20 bg-white/95 backdrop-blur-xs border border-gray-200 px-3 py-1.5 rounded-lg shadow-sm text-xs flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-teal-500 animate-ping"></span>
             <span className="font-semibold text-gray-800">
               {filteredPharmacies.length} Stores Found in {searchRadius} km
@@ -493,11 +514,11 @@ export const MapPage: React.FC = () => {
                 </h4>
 
                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                  {medicines.slice(0, 5).map((med) => {
-                    const stock = selectedPharmacy.inventory[med.id] || {
+                  {medicines.slice(0, 6).map((med) => {
+                    const stock = selectedPharmacy.inventory?.[med.id] || {
                       status: "Available",
                       price: med.basePrice,
-                      quantity: 15,
+                      quantity: 20,
                     };
                     const isAvailable = stock.status !== "Out of stock";
 
@@ -550,7 +571,7 @@ export const MapPage: React.FC = () => {
                     rel="noopener noreferrer"
                     className="btn-outline text-xs py-2 flex items-center justify-center gap-1 text-center"
                   >
-                    <ExternalLink size={12} /> Directions
+                    <Navigation size={12} /> Directions
                   </a>
 
                   <a
