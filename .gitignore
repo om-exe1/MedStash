@@ -42,4 +42,6 @@ __pycache__/
 backend/.venv/
 backend/medstash.db
 backend/medstash.db-journal
+backend/medstash.db-wal
+backend/medstash.db-shm
 .pytest_cache/

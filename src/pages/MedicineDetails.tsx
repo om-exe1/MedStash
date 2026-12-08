@@ -6,259 +6,386 @@ import {
   Heart,
   ShieldCheck,
   CheckCircle2,
-  FileText,
   AlertCircle,
   Pill,
   Info,
-  Sparkles,
   TrendingDown,
-  Navigation
+  ChevronRight,
 } from "lucide-react";
 import { PharmacyCard } from "../components/PharmacyCard";
 import { useApp } from "../context/AppContext";
 import { haversineDistance } from "../services/api";
+import { RxBadge } from "../components/ui/Badge";
+import {
+  CardSkeletonGrid,
+  EmptyState,
+  ErrorState,
+} from "../components/ui/StateViews";
 
 export const MedicineDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
-  const { medicines, pharmacies, isMedicineSaved, toggleSaveMedicine, userLocation, locationName } = useApp();
+  const {
+    medicines,
+    pharmacies,
+    loadingMedicines,
+    loadingPharmacies,
+    medicinesError,
+    pharmaciesError,
+    refreshData,
+    isMedicineSaved,
+    toggleSaveMedicine,
+    userLocation,
+    locationName,
+  } = useApp();
 
   const [sortOption, setSortOption] = useState<"price" | "distance" | "rating">("price");
 
   const medicine = medicines.find((m) => m.id === id);
 
+  const sortedPharmacies = useMemo(() => {
+    if (!medicine) return [];
+    const list = pharmacies.map((p) => {
+      const dist =
+        p.lat != null && p.lng != null && userLocation
+          ? haversineDistance(userLocation.lat, userLocation.lng, p.lat, p.lng)
+          : p.distance;
+      return {
+        ...p,
+        distance: dist,
+        distanceText: userLocation && p.lat != null ? `${dist} km away` : p.area,
+      };
+    });
+
+    return list.sort((a, b) => {
+      const stockA = a.inventory?.[medicine.id]?.price ?? Number.POSITIVE_INFINITY;
+      const stockB = b.inventory?.[medicine.id]?.price ?? Number.POSITIVE_INFINITY;
+      const distA = a.distance ?? Number.POSITIVE_INFINITY;
+      const distB = b.distance ?? Number.POSITIVE_INFINITY;
+      if (sortOption === "price") return stockA - stockB;
+      if (sortOption === "distance") return distA - distB;
+      return (b.rating ?? -1) - (a.rating ?? -1);
+    });
+  }, [pharmacies, medicine, userLocation, sortOption]);
+
+  const lowestPrice = useMemo(() => {
+    if (!medicine) return 0;
+    const prices = sortedPharmacies
+      .map((p) => p.inventory?.[medicine.id]?.price)
+      .filter((p): p is number => typeof p === "number");
+    return prices.length > 0 ? Math.min(...prices) : medicine.basePrice;
+  }, [sortedPharmacies, medicine]);
+
+  if (loadingMedicines && !medicine) {
+    return (
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
+        <CardSkeletonGrid count={2} columns="grid-cols-1" />
+      </main>
+    );
+  }
+
+  if (medicinesError && !medicine) {
+    return (
+      <main className="max-w-4xl mx-auto px-4 py-12">
+        <ErrorState
+          title="Unable to Load Medication Record"
+          message={medicinesError}
+          onRetry={() => refreshData()}
+        />
+      </main>
+    );
+  }
+
   if (!medicine) {
     return (
-      <main className="max-w-4xl mx-auto px-4 py-16 text-center space-y-4">
-        <AlertCircle size={40} className="text-rose-500 mx-auto" />
-        <h1 className="text-2xl font-bold text-gray-900">Medicine Not Found</h1>
-        <p className="text-sm text-gray-500">
-          We couldn't locate any record for the requested medication in our database.
-        </p>
-        <Link to="/search" className="btn-primary inline-flex">
-          <ArrowLeft size={16} /> Return to Search
-        </Link>
+      <main className="max-w-3xl mx-auto px-4 py-14">
+        <EmptyState
+          icon={<AlertCircle size={26} className="text-rose-600" aria-hidden="true" />}
+          title="Medicine Record Not Found"
+          description="We could not locate this medication in the active MedStash catalog."
+          action={
+            <Link to="/search" className="btn-primary btn-sm">
+              <ArrowLeft size={14} aria-hidden="true" /> Return to Search
+            </Link>
+          }
+        />
       </main>
     );
   }
 
   const saved = isMedicineSaved(medicine.id);
-
-  // Recalculate pinpoint distances from userLocation and sort pharmacies
-  const sortedPharmacies = useMemo(() => {
-    const list = pharmacies.map((p) => {
-      const dist =
-        p.lat && p.lng && userLocation
-          ? haversineDistance(userLocation.lat, userLocation.lng, p.lat, p.lng)
-          : p.distance || 0.8;
-      return {
-        ...p,
-        distance: dist,
-        distanceText: `${dist} km away`
-      };
-    });
-
-    return list.sort((a, b) => {
-      const stockA = a.inventory?.[medicine.id]?.price ?? medicine.basePrice;
-      const stockB = b.inventory?.[medicine.id]?.price ?? medicine.basePrice;
-      if (sortOption === "price") return stockA - stockB;
-      if (sortOption === "distance") return a.distance - b.distance;
-      return b.rating - a.rating;
-    });
-  }, [pharmacies, medicine, userLocation, sortOption]);
-
-  const lowestPrice = useMemo(() => {
-    const prices = sortedPharmacies.map(
-      (p) => p.inventory?.[medicine.id]?.price ?? medicine.basePrice
-    );
-    return prices.length > 0 ? Math.min(...prices) : medicine.basePrice;
-  }, [sortedPharmacies, medicine]);
-
-  // Generic alternative pricing estimate (Jan Aushadhi provides 50-70% savings)
   const genericPriceEstimate = Math.max(10, Math.round(medicine.basePrice * 0.45));
-  const estimatedSavingsPercent = Math.round(((medicine.basePrice - genericPriceEstimate) / medicine.basePrice) * 100);
+  const estimatedSavingsPercent = Math.round(
+    ((medicine.basePrice - genericPriceEstimate) / medicine.basePrice) * 100
+  );
 
   return (
-    <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+    <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-8">
       {/* Breadcrumb Navigation */}
-      <nav className="flex items-center gap-2 text-xs text-gray-500">
-        <Link to="/search" className="hover:text-teal-600 flex items-center gap-1 font-medium">
-          <ArrowLeft size={13} /> Back to Search
+      <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
+        <Link
+          to="/search"
+          className="hover:text-navy-900 inline-flex items-center gap-1 font-semibold transition-colors"
+        >
+          <ArrowLeft size={13} aria-hidden="true" /> Back to Search
         </Link>
-        <span>/</span>
-        <Link to={`/search?category=${encodeURIComponent(medicine.category)}`} className="hover:text-teal-600">
+        <ChevronRight size={12} aria-hidden="true" className="text-slate-400" />
+        <Link
+          to={`/search?category=${encodeURIComponent(medicine.category)}`}
+          className="hover:text-navy-900 font-medium transition-colors"
+        >
           {medicine.category}
         </Link>
-        <span>/</span>
-        <span className="font-semibold text-gray-800">{medicine.name}</span>
+        <ChevronRight size={12} aria-hidden="true" className="text-slate-400" />
+        <span className="font-bold text-navy-900" aria-current="page">
+          {medicine.name}
+        </span>
       </nav>
 
-      {/* Main Medicine Header Card */}
-      <section className="bg-white border border-gray-200 rounded-2xl p-6 sm:p-8 shadow-sm">
+      {/* Main Clinical Header Card */}
+      <section className="med-section-panel space-y-6">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
           <div className="flex items-start gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-teal-50 text-teal-600 flex items-center justify-center shrink-0 border border-teal-100">
-              <Pill size={28} />
+            <div className="w-14 h-14 rounded-2xl bg-navy-900 text-teal-300 flex items-center justify-center shrink-0 shadow-sm">
+              <Pill size={26} aria-hidden="true" />
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-semibold text-gray-600 bg-gray-100 px-2.5 py-0.5 rounded">
+                <span className="text-xs font-semibold text-navy-900 bg-surface-canvas px-2.5 py-0.5 rounded-full border border-slate-200">
                   {medicine.category}
                 </span>
-                <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2.5 py-0.5 rounded border border-teal-200">
+                <span className="text-xs font-semibold text-clinical-700 bg-clinical-50 px-2.5 py-0.5 rounded-full border border-clinical-100">
                   {medicine.form}
                 </span>
-                {medicine.prescriptionRequired ? (
-                  <span className="badge-rx">
-                    <FileText size={11} /> Doctor's Rx Required
-                  </span>
-                ) : (
-                  <span className="badge-otc">
-                    <CheckCircle2 size={11} /> Over-the-Counter
-                  </span>
-                )}
+                <RxBadge prescriptionRequired={medicine.prescriptionRequired} />
               </div>
 
-              <h1 className="text-2xl sm:text-3xl font-bold text-gray-900">
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-navy-900">
                 {medicine.name}
               </h1>
 
-              <p className="text-sm text-gray-600">
-                Active Chemical Salt: <strong className="text-gray-900">{medicine.generic}</strong> · Strength: <strong className="text-gray-900">{medicine.strength}</strong>
+              <p className="text-xs sm:text-sm text-slate-600">
+                Active Salt: <strong className="text-navy-900">{medicine.generic}</strong> · Strength:{" "}
+                <strong className="text-navy-900">{medicine.strength}</strong>
               </p>
 
-              <p className="text-xs sm:text-sm text-gray-600 leading-relaxed max-w-2xl pt-1">
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-2xl">
                 {medicine.description}
               </p>
             </div>
           </div>
 
-          {/* Pricing & Quick Actions */}
-          <div className="flex md:flex-col items-center md:items-end justify-between border-t md:border-t-0 pt-4 md:pt-0 gap-3 shrink-0">
+          {/* Right Pricing & Action Rail */}
+          <div className="flex md:flex-col items-center md:items-end justify-between border-t md:border-t-0 md:border-l border-slate-100 pt-4 md:pt-0 md:pl-6 gap-4 shrink-0">
             <div className="text-left md:text-right">
-              <span className="text-xs text-gray-500 block">Counter Price From</span>
-              <span className="text-2xl sm:text-3xl font-bold text-teal-700">₹{lowestPrice}</span>
-              <span className="text-[11px] text-gray-400 block">across {sortedPharmacies.length} nearby stores</span>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                Counter Price From
+              </span>
+              <span className="text-2xl sm:text-3xl font-extrabold text-navy-900 tabular-nums">
+                ₹{lowestPrice}
+              </span>
+              <span className="text-[11px] text-slate-500 block mt-0.5">
+                across {sortedPharmacies.length} listed stores
+              </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
+                aria-pressed={saved}
                 onClick={() => toggleSaveMedicine(medicine.id)}
-                className={`btn-outline btn-sm ${saved ? "text-rose-600 border-rose-200 bg-rose-50" : ""}`}
+                className={`btn-outline btn-sm ${
+                  saved ? "text-rose-700 border-rose-200 bg-rose-50 hover:bg-rose-100" : ""
+                }`}
               >
-                <Heart size={14} className={saved ? "text-rose-500 fill-rose-500" : ""} />
-                {saved ? "Saved in Favorites" : "Save Medicine"}
+                <Heart
+                  size={14}
+                  aria-hidden="true"
+                  className={saved ? "text-rose-600 fill-rose-600" : ""}
+                />
+                <span>{saved ? "Saved" : "Save"}</span>
               </button>
 
               <Link to="/map" className="btn-secondary btn-sm">
-                <MapPin size={14} /> Map View
+                <MapPin size={14} aria-hidden="true" />
+                <span>View on Map</span>
               </Link>
             </div>
           </div>
         </div>
 
-        {/* High-Value Feature: Generic Molecule Alternative Recommender */}
-        <div className="mt-6 pt-5 border-t border-gray-100 bg-emerald-50/50 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-emerald-100">
+        {/* Generic Alternative Recommendation Banner */}
+        <div className="bg-emerald-50/75 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
-              <TrendingDown size={18} />
+            <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0 mt-0.5">
+              <TrendingDown size={18} aria-hidden="true" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h4 className="text-xs font-bold text-emerald-900 uppercase tracking-wider">
-                  Generic Molecule Alternative Option
-                </h4>
-                <span className="text-[10px] bg-emerald-200/80 text-emerald-900 font-bold px-2 py-0.5 rounded-full">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-xs font-extrabold text-emerald-950 uppercase tracking-wider">
+                  Generic Molecule Alternative
+                </h2>
+                <span className="text-[11px] bg-emerald-200/80 text-emerald-950 font-bold px-2.5 py-0.5 rounded-full tabular-nums">
                   Save ~{estimatedSavingsPercent}%
                 </span>
               </div>
-              <p className="text-xs text-gray-600 mt-0.5">
-                Generic <strong>{medicine.generic}</strong> ({medicine.strength}) provides the exact same therapeutic bio-equivalence at government Jan Aushadhi counters for ~<strong>₹{genericPriceEstimate}</strong>.
+              <p className="text-xs text-slate-700 mt-1 leading-relaxed">
+                Bio-equivalent generic <strong>{medicine.generic}</strong> ({medicine.strength}) is typically available at government Jan Aushadhi outlets for approximately{" "}
+                <strong className="text-navy-900 tabular-nums">₹{genericPriceEstimate}</strong>.
               </p>
             </div>
           </div>
-          <span className="text-[11px] text-emerald-800 font-semibold bg-emerald-100/60 px-2.5 py-1.5 rounded-lg whitespace-nowrap self-start sm:self-center">
-            Ask chemist for generic salt
+          <span className="text-[11px] text-emerald-900 font-bold bg-white border border-emerald-200 px-3 py-1.5 rounded-xl whitespace-nowrap self-start sm:self-center">
+            Ask pharmacist for generic salt
           </span>
         </div>
       </section>
 
-      {/* Two Column Layout: Available Stores + Clinical Details */}
+      {/* Main Two-Column Content */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left Column: Stores Carrying this Medicine */}
-        <div className="lg:col-span-8 space-y-4">
-          <div className="flex items-center justify-between flex-wrap gap-2">
+        {/* Left: Pharmacy Availability & Pricing */}
+        <section className="lg:col-span-8 space-y-4">
+          <div className="flex items-center justify-between flex-wrap gap-3">
             <div>
-              <h2 className="text-lg font-bold text-gray-900">
+              <h2 className="text-lg sm:text-xl font-extrabold text-navy-900">
                 Pharmacies Carrying {medicine.name}
               </h2>
-              <span className="text-xs text-gray-500">
-                Near <strong>{locationName}</strong> · Compare counter prices and reserve for free pickup.
-              </span>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Distances calculated from <strong className="text-navy-900">{locationName}</strong>.
+              </p>
             </div>
 
             <div className="flex items-center gap-2 text-xs">
-              <label className="text-gray-500">Sort:</label>
+              <label htmlFor="details-sort" className="text-slate-600 font-semibold">
+                Sort by:
+              </label>
               <select
+                id="details-sort"
                 value={sortOption}
                 onChange={(e) => setSortOption(e.target.value as any)}
-                className="px-2.5 py-1.5 bg-white border border-gray-200 rounded-lg text-xs text-gray-700 font-medium"
+                className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-navy-900 font-semibold focus:outline-none focus:border-clinical-600"
               >
                 <option value="price">Lowest Counter Price</option>
                 <option value="distance">Nearest Distance</option>
-                <option value="rating">Top Rated Chemist</option>
+                <option value="rating">Top Rated Store</option>
               </select>
             </div>
           </div>
 
-          <div className="space-y-3">
-            {sortedPharmacies.map((pharmacy, i) => (
-              <PharmacyCard
-                key={pharmacy.id}
-                pharmacy={pharmacy}
-                medicine={medicine}
-                bestMatch={i === 0 && sortOption === "price"}
-              />
-            ))}
-          </div>
-        </div>
+          {pharmaciesError && sortedPharmacies.length === 0 ? (
+            <ErrorState
+              title="Unable to Load Nearby Pharmacies"
+              message={pharmaciesError}
+              onRetry={() => refreshData()}
+            />
+          ) : loadingPharmacies && sortedPharmacies.length === 0 ? (
+            <CardSkeletonGrid count={3} columns="grid-cols-1" />
+          ) : sortedPharmacies.length === 0 ? (
+            <EmptyState
+              icon={<MapPin size={24} aria-hidden="true" />}
+              title="No Pharmacies Found Nearby"
+              description="No listed pharmacy records were returned. Try updating your location on the Pharmacy Map."
+              action={
+                <Link to="/map" className="btn-primary btn-sm">
+                  Open Pharmacy Map
+                </Link>
+              }
+            />
+          ) : (
+            <div className="space-y-4">
+              {(() => {
+                const verifiedList = sortedPharmacies.filter(
+                  (p) => Boolean(p.inventory?.[medicine.id]?.inventoryVerified && !p.isDemo)
+                );
+                const unverifiedList = sortedPharmacies.filter(
+                  (p) => !Boolean(p.inventory?.[medicine.id]?.inventoryVerified && !p.isDemo)
+                );
+                return (
+                  <>
+                    {verifiedList.length > 0 && (
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-xs font-extrabold text-teal-800 uppercase tracking-wider">
+                            Verified Store Stock ({verifiedList.length})
+                          </h3>
+                        </div>
+                        {verifiedList.map((pharmacy, i) => (
+                          <PharmacyCard
+                            key={pharmacy.id}
+                            pharmacy={pharmacy}
+                            medicine={medicine}
+                            bestMatch={i === 0 && sortOption === "price"}
+                          />
+                        ))}
+                      </div>
+                    )}
 
-        {/* Right Column: Clinical Guide */}
-        <div className="lg:col-span-4 space-y-4">
-          <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm space-y-4 text-xs">
-            <div className="flex items-center gap-2 pb-3 border-b border-gray-100">
-              <Info size={16} className="text-teal-600" />
-              <h3 className="font-bold text-sm text-gray-900">Clinical Overview</h3>
+                    {unverifiedList.length > 0 && (
+                      <div className="space-y-3 pt-1">
+                        <h3 className="text-xs font-extrabold text-slate-600 uppercase tracking-wider">
+                          Unverified, Demo &amp; Directory Pharmacies ({unverifiedList.length})
+                        </h3>
+                        {unverifiedList.map((pharmacy, i) => (
+                          <PharmacyCard
+                            key={pharmacy.id}
+                            pharmacy={pharmacy}
+                            medicine={medicine}
+                            bestMatch={verifiedList.length === 0 && i === 0 && sortOption === "price"}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          )}
+        </section>
+
+        {/* Right: Clinical Reference Sidebar */}
+        <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-20">
+          <div className="med-card space-y-4 text-xs">
+            <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
+              <span className="w-8 h-8 rounded-lg bg-clinical-50 text-clinical-700 border border-clinical-100 flex items-center justify-center">
+                <Info size={16} aria-hidden="true" />
+              </span>
+              <h2 className="font-extrabold text-sm text-navy-900">Clinical Reference</h2>
             </div>
 
-            {/* Primary Uses */}
             <div className="space-y-2">
-              <h4 className="font-semibold text-gray-800">Primary Uses</h4>
-              <ul className="space-y-1.5 text-gray-600">
+              <h3 className="font-bold text-navy-900 text-xs uppercase tracking-wider">
+                Primary Uses
+              </h3>
+              <ul className="space-y-1.5 text-slate-600">
                 {medicine.uses.map((use, idx) => (
-                  <li key={idx} className="flex items-start gap-1.5">
-                    <CheckCircle2 size={13} className="text-teal-600 mt-0.5 shrink-0" />
+                  <li key={idx} className="flex items-start gap-2">
+                    <CheckCircle2
+                      size={14}
+                      className="text-teal-600 mt-0.5 shrink-0"
+                      aria-hidden="true"
+                    />
                     <span>{use}</span>
                   </li>
                 ))}
               </ul>
             </div>
 
-            {/* Dosage */}
-            <div className="space-y-1 pt-2 border-t border-gray-100">
-              <h4 className="font-semibold text-gray-800">Dosage Guidance</h4>
-              <p className="text-gray-600 leading-relaxed">{medicine.dosage}</p>
+            <div className="space-y-1.5 pt-3 border-t border-slate-100">
+              <h3 className="font-bold text-navy-900 text-xs uppercase tracking-wider">
+                Dosage Guidance
+              </h3>
+              <p className="text-slate-600 leading-relaxed">{medicine.dosage}</p>
             </div>
 
-            {/* Side Effects */}
-            <div className="space-y-1.5 pt-2 border-t border-gray-100">
-              <h4 className="font-semibold text-gray-800">Common Side Effects</h4>
-              <div className="flex flex-wrap gap-1">
+            <div className="space-y-2 pt-3 border-t border-slate-100">
+              <h3 className="font-bold text-navy-900 text-xs uppercase tracking-wider">
+                Common Side Effects
+              </h3>
+              <div className="flex flex-wrap gap-1.5">
                 {medicine.sideEffects.map((effect, idx) => (
                   <span
                     key={idx}
-                    className="px-2 py-0.5 rounded bg-gray-100 text-gray-600 text-[11px]"
+                    className="px-2.5 py-1 rounded-lg bg-surface-canvas border border-slate-200 text-slate-700 text-[11px] font-medium"
                   >
                     {effect}
                   </span>
@@ -266,21 +393,21 @@ export const MedicineDetails: React.FC = () => {
               </div>
             </div>
 
-            {/* Storage */}
-            <div className="space-y-1 pt-2 border-t border-gray-100">
-              <h4 className="font-semibold text-gray-800">Storage Information</h4>
-              <p className="text-gray-600 leading-relaxed">{medicine.storage}</p>
+            <div className="space-y-1.5 pt-3 border-t border-slate-100">
+              <h3 className="font-bold text-navy-900 text-xs uppercase tracking-wider">
+                Storage Instructions
+              </h3>
+              <p className="text-slate-600 leading-relaxed">{medicine.storage}</p>
             </div>
           </div>
-        </div>
-      </div>
 
-      {/* Disclaimer */}
-      <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 flex items-start gap-3 text-xs text-gray-500">
-        <ShieldCheck size={18} className="text-teal-600 shrink-0 mt-0.5" />
-        <span>
-          <strong>Clinical Reference Notice:</strong> This clinical guidance is provided for educational demonstration purposes only and does not replace certified professional medical consultation. Always consult a licensed doctor or pharmacist before starting or stopping any medication.
-        </span>
+          <div className="bg-surface-canvas border border-slate-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-slate-600">
+            <ShieldCheck size={18} className="text-clinical-700 shrink-0 mt-0.5" aria-hidden="true" />
+            <p className="leading-relaxed">
+              <strong className="text-navy-900">Medical Disclaimer:</strong> For educational and availability reference only. Consult a registered medical practitioner or pharmacist before taking any medication.
+            </p>
+          </div>
+        </aside>
       </div>
     </main>
   );

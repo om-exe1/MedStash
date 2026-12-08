@@ -1,20 +1,158 @@
-import os
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import sessionmaker, declarative_base
 
-DB_PATH = os.getenv("MEDSTASH_DB_PATH", os.path.join(os.path.dirname(os.path.dirname(__file__)), "medstash.db"))
-SQLALCHEMY_DATABASE_URL = f"sqlite:///{DB_PATH}"
+from .config import DATABASE_URL
 
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False}
-)
+is_sqlite = DATABASE_URL.startswith("sqlite")
+connect_args = {"check_same_thread": False, "timeout": 30.0} if is_sqlite else {}
+engine_kwargs = {"connect_args": connect_args}
+if not is_sqlite:
+    engine_kwargs["pool_pre_ping"] = True
+    engine_kwargs["pool_recycle"] = 1800
+
+engine = create_engine(DATABASE_URL, **engine_kwargs)
+
+if is_sqlite:
+    @event.listens_for(engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=5000")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.close()
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
 Base = declarative_base()
 
+
 def get_db():
+    """Yield a transactional database session per request."""
     db = SessionLocal()
     try:
         yield db
     finally:
         db.close()
+
+
+def ensure_schema_updates() -> None:
+    """Apply idempotent column additions and clean legacy synthetic/fabricated records on SQLite."""
+    if not is_sqlite:
+        return
+
+    with engine.begin() as conn:
+        def existing_columns(table_name: str) -> set[str]:
+            rows = conn.execute(text(f"PRAGMA table_info({table_name})")).fetchall()
+            return {row[1] for row in rows}
+
+        user_cols = existing_columns("users")
+        if user_cols:
+            if "password_hash" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''"))
+            if "is_active" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"))
+            if "created_at" not in user_cols:
+                conn.execute(text("ALTER TABLE users ADD COLUMN created_at DATETIME"))
+
+        res_cols = existing_columns("reservations")
+        if res_cols:
+            if "user_id" not in res_cols:
+                conn.execute(text("ALTER TABLE reservations ADD COLUMN user_id TEXT"))
+            if "created_at_dt" not in res_cols:
+                conn.execute(text("ALTER TABLE reservations ADD COLUMN created_at_dt DATETIME"))
+            if "expires_at_dt" not in res_cols:
+                conn.execute(text("ALTER TABLE reservations ADD COLUMN expires_at_dt DATETIME"))
+            if "idempotency_key" not in res_cols:
+                conn.execute(text("ALTER TABLE reservations ADD COLUMN idempotency_key TEXT"))
+                conn.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS ix_reservations_idempotency_key ON reservations (idempotency_key)"
+                    )
+                )
+            if "qr_token" not in res_cols:
+                conn.execute(text("ALTER TABLE reservations ADD COLUMN qr_token TEXT"))
+            conn.execute(
+                text(
+                    "UPDATE reservations SET qr_token = 'MSQR-' || UPPER(SUBSTR(id, -8)) WHERE qr_token IS NULL OR TRIM(qr_token) = ''"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS ix_reservations_qr_token ON reservations (qr_token)"
+                )
+            )
+            if "verified_at" not in res_cols:
+                conn.execute(text("ALTER TABLE reservations ADD COLUMN verified_at DATETIME"))
+            if "verified_by_user_id" not in res_cols:
+                conn.execute(text("ALTER TABLE reservations ADD COLUMN verified_by_user_id TEXT"))
+
+        notif_cols = existing_columns("notifications")
+        if notif_cols:
+            if "user_id" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN user_id TEXT"))
+            if "created_at_dt" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN created_at_dt DATETIME"))
+            if "category" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN category TEXT NOT NULL DEFAULT 'system'"))
+            if "medicine_id" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN medicine_id TEXT"))
+            if "pharmacy_id" not in notif_cols:
+                conn.execute(text("ALTER TABLE notifications ADD COLUMN pharmacy_id TEXT"))
+
+        pharm_cols = existing_columns("pharmacies")
+        if pharm_cols:
+            if "rating_source" not in pharm_cols:
+                conn.execute(text("ALTER TABLE pharmacies ADD COLUMN rating_source TEXT"))
+            if "verification_status" not in pharm_cols:
+                conn.execute(text("ALTER TABLE pharmacies ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'unverified'"))
+            if "data_source" not in pharm_cols:
+                conn.execute(text("ALTER TABLE pharmacies ADD COLUMN data_source TEXT NOT NULL DEFAULT 'pharmacy_portal'"))
+            if "is_demo" not in pharm_cols:
+                conn.execute(text("ALTER TABLE pharmacies ADD COLUMN is_demo BOOLEAN NOT NULL DEFAULT 0"))
+            if "last_updated_at" not in pharm_cols:
+                conn.execute(text("ALTER TABLE pharmacies ADD COLUMN last_updated_at DATETIME"))
+
+            # Clean legacy synthetic pharmacies injected by the old /nearby endpoint
+            conn.execute(
+                text(
+                    """
+                    DELETE FROM pharmacy_stock
+                    WHERE pharmacy_id IN (
+                        SELECT id FROM pharmacies
+                        WHERE (id LIKE 'local-pin-%' OR id LIKE 'osm-%')
+                          AND id NOT IN (SELECT DISTINCT pharmacy_id FROM reservations)
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    DELETE FROM pharmacies
+                    WHERE (id LIKE 'local-pin-%' OR id LIKE 'osm-%')
+                      AND id NOT IN (SELECT DISTINCT pharmacy_id FROM reservations)
+                    """
+                )
+            )
+
+        stock_cols = existing_columns("pharmacy_stock")
+        if stock_cols:
+            if "last_updated_at" not in stock_cols:
+                conn.execute(text("ALTER TABLE pharmacy_stock ADD COLUMN last_updated_at DATETIME"))
+            if "inventory_verified" not in stock_cols:
+                conn.execute(text("ALTER TABLE pharmacy_stock ADD COLUMN inventory_verified BOOLEAN NOT NULL DEFAULT 0"))
+            if "inventory_verification_status" not in stock_cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE pharmacy_stock ADD COLUMN inventory_verification_status TEXT NOT NULL DEFAULT 'unverified'"
+                    )
+                )
+            if "data_source" not in stock_cols:
+                conn.execute(
+                    text("ALTER TABLE pharmacy_stock ADD COLUMN data_source TEXT NOT NULL DEFAULT 'pharmacy_portal'")
+                )
+            if "update_source" not in stock_cols:
+                conn.execute(
+                    text("ALTER TABLE pharmacy_stock ADD COLUMN update_source TEXT NOT NULL DEFAULT 'pharmacy_portal'")
+                )
+            if "is_demo" not in stock_cols:
+                conn.execute(text("ALTER TABLE pharmacy_stock ADD COLUMN is_demo BOOLEAN NOT NULL DEFAULT 0"))

@@ -1,7 +1,7 @@
-from typing import List, Optional, Dict
-from pydantic import BaseModel, Field, ConfigDict
+from typing import Dict, List, Literal, Optional
+from pydantic import BaseModel, ConfigDict, Field
 
-# Helper base schema for camelCase serialization
+
 class CamelModel(BaseModel):
     model_config = ConfigDict(populate_by_name=True, from_attributes=True)
 
@@ -11,18 +11,129 @@ class Coordinates(BaseModel):
     y: float
 
 
+VerificationStatus = Literal["verified", "pending", "unverified", "demo"]
+InventoryVerificationStatus = Literal["verified", "owner_reported", "unverified", "demo"]
+StockStatus = Literal["Available", "Low stock", "Out of stock", "Unknown"]
+FreshnessTier = Literal["fresh", "recent", "aging", "stale", "demo", "unknown"]
+
+
 class PharmacyStockSchema(CamelModel):
-    status: str
-    quantity: int
-    price: float
-    lastUpdated: str = Field(alias="lastUpdated", default="Just now")
+    status: StockStatus
+    quantity: Optional[int] = None
+    price: Optional[float] = None
+    lastUpdated: str = Field(alias="lastUpdated", default="Unknown")
+    lastUpdatedAt: Optional[str] = Field(alias="lastUpdatedAt", default=None)
+    inventoryVerified: bool = Field(alias="inventoryVerified", default=False)
+    inventoryVerificationStatus: InventoryVerificationStatus = Field(
+        alias="inventoryVerificationStatus", default="unverified"
+    )
+    dataSource: str = Field(alias="dataSource", default="pharmacy_portal")
+    updateSource: str = Field(alias="updateSource", default="pharmacy_portal")
+    updateSourceLabel: str = Field(alias="updateSourceLabel", default="Pharmacy Portal")
+    freshnessTier: FreshnessTier = Field(alias="freshnessTier", default="unknown")
+    freshnessLabel: str = Field(alias="freshnessLabel", default="Update time unknown")
+    ageMinutes: Optional[int] = Field(alias="ageMinutes", default=None)
+    isLive: bool = Field(alias="isLive", default=False)
+    isDemo: bool = Field(alias="isDemo", default=False)
 
 
 class StockUpdateSchema(BaseModel):
-    status: Optional[str] = None
+    status: Optional[Literal["Available", "Low stock", "Out of stock"]] = None
+    quantity: Optional[int] = Field(default=None, ge=0, le=100000)
+    price: Optional[float] = Field(default=None, gt=0, le=1000000)
+    lastUpdated: Optional[str] = None
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
+class PharmacyFreshnessItemSchema(CamelModel):
+    medicineId: str
+    medicineName: str
+    status: StockStatus
     quantity: Optional[int] = None
     price: Optional[float] = None
-    lastUpdated: Optional[str] = None
+    inventoryVerified: bool
+    updateSource: str
+    updateSourceLabel: str
+    freshnessTier: FreshnessTier
+    freshnessLabel: str
+    ageMinutes: Optional[int] = None
+    isLive: bool
+    lastUpdated: str
+    lastUpdatedAt: Optional[str] = None
+
+
+class PharmacyFreshnessReportSchema(CamelModel):
+    pharmacyId: str
+    pharmacyName: str
+    verifiedCount: int
+    unverifiedCount: int
+    liveCount: int
+    staleCount: int
+    demoCount: int
+    items: List[PharmacyFreshnessItemSchema] = []
+
+
+ComparisonSort = Literal["smart", "price", "distance", "freshness", "availability"]
+
+
+class PharmacyComparisonItemSchema(CamelModel):
+    pharmacyId: str
+    pharmacyName: str
+    area: str
+    address: str
+    verified: bool
+    verificationStatus: VerificationStatus
+    isDemo: bool
+    dataSource: str
+    distance: Optional[float] = None
+    distanceText: Optional[str] = None
+    openStatus: Optional[str] = None
+    phone: Optional[str] = None
+    stock: Optional[PharmacyStockSchema] = None
+    price: Optional[float] = None
+    quantity: Optional[int] = None
+    availabilityStatus: StockStatus = "Unknown"
+    canReserve: bool = False
+    freshnessTier: FreshnessTier = "unknown"
+    freshnessLabel: str = "Update time unknown"
+    ageMinutes: Optional[int] = None
+    isLive: bool = False
+    updateSourceLabel: str = "No feed"
+    comparisonScore: float = 0.0
+    highlights: List[str] = []
+
+
+class PharmacyComparisonResponseSchema(CamelModel):
+    medicineId: str
+    medicineName: str
+    medicineGeneric: str
+    medicineStrength: str
+    sortBy: ComparisonSort
+    totalCompared: int
+    inStockCount: int
+    lowestPrice: Optional[float] = None
+    closestDistance: Optional[float] = None
+    items: List[PharmacyComparisonItemSchema] = []
+
+
+class InventoryAuditLogSchema(CamelModel):
+    id: str
+    pharmacyId: str
+    medicineId: str
+    medicineName: str
+    changedByUserId: Optional[str] = None
+    changedByName: str
+    changedByRole: str
+    updateSource: str
+    updateSourceLabel: str
+    oldStatus: Optional[str] = None
+    newStatus: str
+    oldQuantity: Optional[int] = None
+    newQuantity: Optional[int] = None
+    oldPrice: Optional[float] = None
+    newPrice: Optional[float] = None
+    note: Optional[str] = None
+    createdAt: str
 
 
 class MedicineSchema(CamelModel):
@@ -43,13 +154,13 @@ class MedicineSchema(CamelModel):
 
 
 class MedicineCreate(CamelModel):
-    name: str
-    generic: str
-    form: str = "Tablet"
-    strength: str = "500 mg"
-    category: str = "Pain relief"
+    name: str = Field(..., min_length=2, max_length=120)
+    generic: str = Field(..., min_length=2, max_length=160)
+    form: str = Field(default="Tablet", min_length=2, max_length=40)
+    strength: str = Field(default="500 mg", min_length=1, max_length=60)
+    category: str = Field(default="Pain relief", min_length=2, max_length=60)
     prescriptionRequired: bool = Field(alias="prescriptionRequired", default=False)
-    basePrice: float = Field(alias="basePrice", default=30.0)
+    basePrice: float = Field(alias="basePrice", default=30.0, gt=0, le=1000000)
     description: Optional[str] = ""
     uses: List[str] = []
     dosage: Optional[str] = ""
@@ -58,47 +169,60 @@ class MedicineCreate(CamelModel):
     popular: Optional[bool] = False
 
 
+class PharmacyCreate(CamelModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    address: str = Field(..., min_length=5, max_length=240)
+    area: str = Field(..., min_length=2, max_length=80)
+    phone: Optional[str] = Field(default=None, max_length=30)
+    openStatus: Optional[str] = Field(default=None, alias="openStatus", max_length=120)
+    lat: float = Field(..., ge=-90, le=90)
+    lng: float = Field(..., ge=-180, le=180)
+
+
 class PharmacySchema(CamelModel):
     id: str
     name: str
     address: str
     area: str
-    distance: float
-    distanceText: str = Field(alias="distanceText")
-    rating: float
-    reviewsCount: int = Field(alias="reviewsCount")
-    verified: bool
-    openStatus: str = Field(alias="openStatus")
-    phone: str
+    distance: Optional[float] = None
+    distanceText: Optional[str] = Field(alias="distanceText", default=None)
+    rating: Optional[float] = None
+    reviewsCount: Optional[int] = Field(alias="reviewsCount", default=None)
+    ratingSource: Optional[str] = Field(alias="ratingSource", default=None)
+    verified: bool = False
+    verificationStatus: VerificationStatus = Field(alias="verificationStatus", default="unverified")
+    inventoryVerified: bool = Field(alias="inventoryVerified", default=False)
+    openStatus: Optional[str] = Field(alias="openStatus", default=None)
+    phone: Optional[str] = None
     coordinates: Coordinates
     lat: Optional[float] = None
     lng: Optional[float] = None
+    dataSource: str = Field(alias="dataSource", default="pharmacy_portal")
+    isDemo: bool = Field(alias="isDemo", default=False)
+    lastUpdatedAt: Optional[str] = Field(alias="lastUpdatedAt", default=None)
     inventory: Dict[str, PharmacyStockSchema] = {}
 
 
 class ReservationCreate(CamelModel):
-    medicineId: str
-    medicineName: str
-    medicineStrength: Optional[str] = ""
-    pharmacyId: str
-    pharmacyName: str
-    pharmacyAddress: Optional[str] = ""
-    pharmacyPhone: Optional[str] = ""
-    unitPrice: float
-    quantity: int
-    totalPrice: float
-    patientName: str
-    patientPhone: Optional[str] = ""
-    timeSlot: str = "Today afternoon"
+    medicineId: str = Field(..., min_length=1, max_length=120)
+    pharmacyId: str = Field(..., min_length=1, max_length=120)
+    quantity: int = Field(..., ge=1, le=10)
+    patientName: str = Field(..., min_length=1, max_length=120)
+    patientPhone: Optional[str] = Field(default="", max_length=30)
+    timeSlot: str = Field(default="Today within 2 hours", min_length=2, max_length=80)
+    idempotencyKey: Optional[str] = Field(default=None, min_length=8, max_length=128)
 
 
 class ReservationStatusUpdate(BaseModel):
-    status: str
+    status: Literal["Confirmed", "Ready for pickup", "Picked Up", "Cancelled"]
 
 
 class ReservationSchema(CamelModel):
     id: str
     code: str
+    qrToken: Optional[str] = None
+    qrPayload: Optional[str] = None
+    userId: Optional[str] = None
     medicineId: str
     medicineName: str
     medicineStrength: Optional[str] = ""
@@ -115,12 +239,42 @@ class ReservationSchema(CamelModel):
     patientPhone: Optional[str] = ""
     timeSlot: str
     status: str
+    verifiedAt: Optional[str] = None
+
+
+class QrVerificationRequest(CamelModel):
+    codeOrQrPayload: str = Field(..., min_length=3, max_length=256)
+    completePickup: bool = False
+
+
+class QrVerificationResponse(CamelModel):
+    valid: bool
+    alreadyVerified: bool
+    canDispense: bool
+    message: str
+    reservation: Optional[ReservationSchema] = None
+
+
+class UserRegisterRequest(CamelModel):
+    role: Literal["patient", "pharmacy_owner"]
+    name: str = Field(..., min_length=2, max_length=100)
+    email: str = Field(..., min_length=5, max_length=160)
+    password: str = Field(..., min_length=8, max_length=128)
+    pharmacyName: Optional[str] = Field(default=None, max_length=120)
+    pharmacyAddress: Optional[str] = Field(default=None, max_length=240)
+    pharmacyArea: Optional[str] = Field(default=None, max_length=80)
+    pharmacyPhone: Optional[str] = Field(default=None, max_length=30)
+    lat: Optional[float] = Field(default=None, ge=-90, le=90)
+    lng: Optional[float] = Field(default=None, ge=-180, le=180)
 
 
 class UserLoginRequest(BaseModel):
-    role: str
-    email: Optional[str] = None
-    password: Optional[str] = None
+    email: str = Field(..., min_length=3, max_length=160)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class DemoLoginRequest(BaseModel):
+    role: Literal["patient", "pharmacy_owner"]
 
 
 class UserProfileSchema(CamelModel):
@@ -132,9 +286,46 @@ class UserProfileSchema(CamelModel):
     pharmacyName: Optional[str] = None
 
 
+class AuthResponseSchema(CamelModel):
+    tokenType: str = "cookie"
+    expiresIn: int
+    user: UserProfileSchema
+
+
 class NotificationSchema(CamelModel):
     id: str
+    category: str = "system"
+    medicineId: Optional[str] = None
+    pharmacyId: Optional[str] = None
     title: str
     message: str
     time: str
     read: bool
+
+
+class SavedMedicineSchema(CamelModel):
+    id: str
+    medicineId: str
+    alertEnabled: bool = True
+    createdAt: str
+
+
+class SavedMedicineUpsertRequest(BaseModel):
+    alertEnabled: bool = True
+
+
+class AlertPreferenceSchema(CamelModel):
+    inAppAlertsEnabled: bool = True
+    notifyRestock: bool = True
+    notifyLowStock: bool = False
+    notifyPriceDrop: bool = False
+    verifiedStoresOnly: bool = True
+    updatedAt: Optional[str] = None
+
+
+class AlertPreferenceUpdateRequest(BaseModel):
+    inAppAlertsEnabled: bool = True
+    notifyRestock: bool = True
+    notifyLowStock: bool = False
+    notifyPriceDrop: bool = False
+    verifiedStoresOnly: bool = True

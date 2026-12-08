@@ -3,92 +3,215 @@
 @tailwind utilities;
 
 /* ==========================================================================
-   MedStash — Clean, Professional Styling for Student Viva & Presentation
-   Primary Color: Medical Teal (#0d9488)
-   Typography: Inter / System Sans-serif
+   MedStash Healthcare Platform Design System
+   Primary: Deep Medical Navy (#0B1F3A)
+   Secondary: Clinical Healthcare Blue (#1D4ED8)
+   Surface: Clean White (#FFFFFF) & Soft Cool Grey (#F4F7FA)
+   Accent: Subtle Teal (#0D9488)
    ========================================================================== */
+
+:root {
+  --ms-navy-900: #0B1F3A;
+  --ms-navy-800: #102A4C;
+  --ms-blue-700: #1D4ED8;
+  --ms-blue-600: #2563EB;
+  --ms-teal-600: #0D9488;
+  --ms-teal-700: #0F766E;
+  --ms-canvas: #F4F7FA;
+  --ms-border: #D8E1EC;
+}
 
 @layer base {
   html {
     scroll-behavior: smooth;
+    color-scheme: light;
   }
 
   body {
-    background-color: #f8fafc;
-    color: #1e293b;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--ms-canvas);
+    color: #1E293B;
+    font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     margin: 0;
     padding: 0;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
   h1, h2, h3, h4, h5, h6 {
-    color: #0f172a;
-    font-weight: 700;
+    color: #0B1F3A;
+    font-family: "Plus Jakarta Sans", "Inter", sans-serif;
+    letter-spacing: -0.015em;
+  }
+
+  :where(a:any-link, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--ms-blue-700);
+    outline-offset: 2px;
   }
 }
 
-/* Simple utility components for quick student styling */
+/* Native top-layer modal containment */
+dialog:modal {
+  overscroll-behavior: contain;
+  overflow-y: auto;
+  margin: auto;
+  border: none;
+  padding: 0;
+  background: transparent;
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100dvh - 2rem);
+}
+
+dialog::backdrop {
+  background: rgba(11, 31, 58, 0.58);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Visually hidden accessible utility */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
 @layer components {
   /* Buttons */
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-medium text-sm rounded-lg transition-colors shadow-sm disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-navy-900 hover:bg-navy-800 active:bg-navy-950 text-white font-semibold text-sm rounded-xl transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-teal-50 hover:bg-teal-100 text-teal-700 font-medium text-sm rounded-lg border border-teal-200 transition-colors;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-clinical-50 hover:bg-clinical-100 text-clinical-700 font-semibold text-sm rounded-xl border border-clinical-100 transition-all disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-teal {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm rounded-xl transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-outline {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-white hover:bg-gray-50 text-gray-700 font-medium text-sm rounded-lg border border-gray-300 transition-colors shadow-sm;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm rounded-xl border border-slate-300 transition-all shadow-xs disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-sm rounded-xl border border-rose-200 transition-all disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-sm {
-    @apply px-3 py-1.5 text-xs;
+    @apply px-3 py-1.5 min-h-[34px] text-xs rounded-lg;
   }
 
-  /* Cards */
+  .btn-lg {
+    @apply px-6 py-3 min-h-[48px] text-base rounded-xl;
+  }
+
+  /* Surfaces & Cards */
   .med-card {
-    @apply bg-white border border-gray-200 rounded-xl p-5 shadow-sm hover:border-gray-300 transition-colors;
+    @apply bg-white border border-slate-200/90 rounded-2xl p-5 shadow-card transition-all duration-200;
   }
 
-  /* Inputs */
+  .med-card-interactive {
+    @apply med-card hover:shadow-card-hover hover:border-clinical-100;
+  }
+
+  .med-section-panel {
+    @apply bg-white border border-slate-200/90 rounded-2xl p-6 sm:p-8 shadow-card;
+  }
+
+  /* Form Controls (16px minimum on mobile inputs prevents iOS auto-zoom) */
   .med-input {
-    @apply w-full px-3.5 py-2.5 bg-white border border-gray-300 rounded-lg text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 transition-colors;
+    @apply w-full px-3.5 py-2.5 min-h-[44px] bg-white border border-slate-300 rounded-xl text-base sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-clinical-600 focus:ring-2 focus:ring-clinical-100 transition-colors;
   }
 
   .med-select {
-    @apply w-full px-3.5 py-2.5 bg-white border border-gray-300 rounded-lg text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 transition-colors;
+    @apply w-full px-3.5 py-2.5 min-h-[44px] bg-white border border-slate-300 rounded-xl text-base sm:text-sm text-slate-900 focus:outline-none focus:border-clinical-600 focus:ring-2 focus:ring-clinical-100 transition-colors;
   }
 
-  /* Badges */
+  .med-label {
+    @apply block text-xs font-semibold text-navy-900 mb-1.5;
+  }
+
+  /* Semantic Clinical Badges */
   .badge-available {
-    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200;
+    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200;
   }
 
   .badge-low {
-    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200;
+    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200;
   }
 
   .badge-out {
-    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200;
+    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-50 text-rose-800 border border-rose-200;
+  }
+
+  .badge-unknown {
+    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200;
   }
 
   .badge-rx {
-    @apply inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-red-50 text-red-700 border border-red-200;
+    @apply inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-50 text-rose-800 border border-rose-200;
   }
 
   .badge-otc {
-    @apply inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200;
+    @apply inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-clinical-50 text-clinical-700 border border-clinical-100;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Layered Glassmorphism & Subtle 3D Depth */
+  .glass-panel {
+    @apply bg-white/80 backdrop-blur-md border border-white/70 shadow-card;
+  }
+
+  .glass-panel-navy {
+    background: linear-gradient(145deg, rgba(11, 31, 58, 0.94), rgba(16, 42, 76, 0.88));
+    backdrop-filter: blur(14px);
+    @apply border border-white/15 shadow-elevated;
+  }
+
+  .med-depth-card {
+    @apply bg-white border border-slate-200/90 rounded-2xl p-5 shadow-card;
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 200ms ease;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .med-depth-card:hover {
+      transform: translateY(-4px);
+      @apply shadow-card-hover border-clinical-100;
+    }
+  }
+}
+
+/* Gentle ambient float strictly opted-in under no-preference */
+@keyframes msFloatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+.ms-float-slow {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: msFloatSlow 7s ease-in-out infinite;
   }
 }
 
 /* Leaflet custom map markers */
-.leaflet-div-icon {
-  background: transparent !important;
-  border: none !important;
-}
-.custom-user-marker, .custom-store-marker {
+.leaflet-div-icon,
+.custom-user-marker,
+.custom-store-marker {
   background: transparent !important;
   border: none !important;
 }

@@ -1,7 +1,8 @@
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef, useEffect, useId } from "react";
 import { useNavigate } from "react-router-dom";
-import { Search as SearchIcon, X, Pill } from "lucide-react";
+import { Search as SearchIcon, X, Pill, ArrowRight } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import { RxBadge } from "./ui/Badge";
 
 interface SearchBoxProps {
   large?: boolean;
@@ -14,19 +15,21 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
   large = false,
   defaultValue = "",
   placeholder = "Search medicine (e.g. Dolo 650), salt, or symptom...",
-  onSearchSubmit
+  onSearchSubmit,
 }) => {
   const [query, setQuery] = useState(defaultValue);
   const [isOpen, setIsOpen] = useState(false);
+  const [selectedIndex, setSelectedIndex] = useState<number>(-1);
   const navigate = useNavigate();
   const { medicines } = useApp();
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const inputId = useId();
+  const listboxId = useId();
 
   useEffect(() => {
     setQuery(defaultValue);
   }, [defaultValue]);
 
-  // Close dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (wrapperRef.current && !wrapperRef.current.contains(event.target as Node)) {
@@ -36,8 +39,6 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
-
-  const [selectedIndex, setSelectedIndex] = useState<number>(-1);
 
   const isQueryEmpty = !query.trim();
 
@@ -62,6 +63,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
   const executeSearch = (targetQuery?: string) => {
     const finalQuery = (targetQuery !== undefined ? targetQuery : query).trim();
     setIsOpen(false);
+    setSelectedIndex(-1);
     if (onSearchSubmit) {
       onSearchSubmit(finalQuery);
     } else {
@@ -69,7 +71,19 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isOpen && selectedIndex >= 0 && selectedIndex < displayList.length) {
+      const selectedMed = displayList[selectedIndex];
+      setIsOpen(false);
+      navigate(`/medicine/${selectedMed.id}`);
+    } else {
+      executeSearch();
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setIsOpen(true);
@@ -78,119 +92,150 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
       e.preventDefault();
       setIsOpen(true);
       setSelectedIndex((prev) => (prev > 0 ? prev - 1 : displayList.length - 1));
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      if (isOpen && selectedIndex >= 0 && selectedIndex < displayList.length) {
-        const selectedMed = displayList[selectedIndex];
-        setIsOpen(false);
-        navigate(`/medicine/${selectedMed.id}`);
-      } else {
-        executeSearch();
-      }
     } else if (e.key === "Escape") {
       setIsOpen(false);
+      setSelectedIndex(-1);
     }
   };
 
   return (
     <div ref={wrapperRef} className="relative w-full max-w-2xl">
-      <div
-        className={`flex items-center bg-white border border-gray-300 rounded-xl shadow-sm transition-all focus-within:border-teal-500 focus-within:ring-2 focus-within:ring-teal-100 ${
-          large ? "p-1.5 sm:p-2" : "p-1"
-        }`}
-      >
-        <SearchIcon
-          className="text-gray-400 ml-3 shrink-0"
-          size={large ? 20 : 18}
-        />
-
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setIsOpen(true);
-          }}
-          onFocus={() => setIsOpen(true)}
-          onKeyDown={handleKeyDown}
-          placeholder={placeholder}
-          className="w-full px-3 py-2 text-sm text-gray-900 bg-transparent placeholder-gray-400 focus:outline-none"
-        />
-
-        {query && (
-          <button
-            type="button"
-            onClick={() => {
-              setQuery("");
-              setIsOpen(false);
-            }}
-            className="p-1.5 text-gray-400 hover:text-gray-600 rounded-md mr-1"
-            aria-label="Clear search"
-          >
-            <X size={16} />
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => executeSearch()}
-          className="btn-primary shrink-0 text-xs sm:text-sm px-4 py-2"
+      <search>
+        <form
+          onSubmit={handleSubmit}
+          className={`flex items-center bg-white border border-slate-300 rounded-2xl shadow-card transition-all focus-within:border-clinical-600 focus-within:ring-4 focus-within:ring-clinical-100/80 ${
+            large ? "p-1.5 sm:p-2" : "p-1"
+          }`}
         >
-          Search
-        </button>
-      </div>
+          <label htmlFor={inputId} className="visually-hidden">
+            Search medicines, generic salts, or symptoms
+          </label>
+          <SearchIcon
+            className="text-slate-400 ml-3 shrink-0"
+            size={large ? 20 : 18}
+            aria-hidden="true"
+          />
+
+          <input
+            id={inputId}
+            name="q"
+            type="search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSelectedIndex(-1);
+              setIsOpen(true);
+            }}
+            onFocus={() => setIsOpen(true)}
+            onKeyDown={handleKeyDown}
+            placeholder={placeholder}
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="search"
+            role="combobox"
+            aria-expanded={isOpen}
+            aria-controls={listboxId}
+            aria-activedescendant={
+              isOpen && selectedIndex >= 0 ? `${listboxId}-opt-${selectedIndex}` : undefined
+            }
+            className="w-full px-3 py-2.5 text-base sm:text-sm text-navy-900 bg-transparent placeholder-slate-400 focus:outline-none"
+          />
+
+          {query && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery("");
+                setSelectedIndex(-1);
+                setIsOpen(false);
+              }}
+              className="p-2 text-slate-400 hover:text-navy-900 rounded-xl mr-1 transition-colors"
+              aria-label="Clear search query"
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          )}
+
+          <button
+            type="submit"
+            className={`btn-primary shrink-0 ${
+              large ? "px-5 py-2.5 text-sm" : "btn-sm px-4"
+            }`}
+          >
+            Search
+          </button>
+        </form>
+      </search>
 
       {/* Auto-suggest dropdown */}
       {isOpen && (
-        <div className="absolute top-full left-0 right-0 mt-1.5 bg-white border border-gray-200 rounded-xl shadow-xl z-50 overflow-hidden divide-y divide-gray-100">
-          <div className="px-3.5 py-2 bg-gray-50 flex items-center justify-between text-[11px] font-semibold text-gray-500 uppercase tracking-wider">
-            <span>{isQueryEmpty ? "Popular in Search List" : `Matching Medicines (${allMatches.length})`}</span>
-            <span className="text-[10px] text-gray-400 lowercase font-normal">
-              {isQueryEmpty ? `${medicines.length} in catalog` : "arrow keys to navigate"}
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label="Medicine search suggestions"
+          className="absolute top-full left-0 right-0 mt-2 bg-white border border-slate-200 rounded-2xl shadow-elevated z-50 overflow-hidden divide-y divide-slate-100"
+        >
+          <div className="px-4 py-2.5 bg-surface-canvas flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+            <span>
+              {isQueryEmpty
+                ? "Frequent Medications"
+                : `Catalog Matches (${allMatches.length})`}
+            </span>
+            <span className="text-[11px] text-slate-400 lowercase font-medium">
+              {isQueryEmpty ? `${medicines.length} listed` : "arrow keys to navigate"}
             </span>
           </div>
 
-          <div className="max-h-80 overflow-y-auto divide-y divide-gray-50">
+          <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
             {displayList.length > 0 ? (
               displayList.map((m, idx) => (
                 <button
                   key={m.id}
+                  id={`${listboxId}-opt-${idx}`}
+                  role="option"
+                  aria-selected={selectedIndex === idx}
                   type="button"
                   onClick={() => {
                     setIsOpen(false);
                     navigate(`/medicine/${m.id}`);
                   }}
-                  className={`w-full px-4 py-2.5 flex items-center justify-between text-left transition-colors group ${
-                    selectedIndex === idx ? "bg-teal-50 text-teal-900" : "hover:bg-teal-50/60"
+                  className={`w-full px-4 py-3 flex items-center justify-between gap-3 text-left transition-colors group ${
+                    selectedIndex === idx
+                      ? "bg-clinical-50 text-navy-900"
+                      : "hover:bg-surface-canvas"
                   }`}
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-teal-50 text-teal-600 flex items-center justify-center shrink-0">
-                      <Pill size={16} />
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-clinical-50 text-clinical-700 border border-clinical-100 flex items-center justify-center shrink-0">
+                      <Pill size={16} aria-hidden="true" />
                     </div>
-                    <div>
-                      <div className="text-sm font-semibold text-gray-900 group-hover:text-teal-700">
-                        {m.name}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-bold text-navy-900 group-hover:text-clinical-700 truncate">
+                          {m.name}
+                        </span>
+                        <RxBadge prescriptionRequired={m.prescriptionRequired} />
                       </div>
-                      <div className="text-xs text-gray-500">
+                      <div className="text-xs text-slate-500 truncate mt-0.5">
                         {m.generic} · {m.strength}
                       </div>
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <span className="text-xs font-semibold text-teal-700">
+                    <span className="text-xs font-bold text-navy-900 tabular-nums block">
                       from ₹{m.basePrice}
                     </span>
-                    <span className="block text-[10px] text-gray-400">
-                      {m.category}
-                    </span>
+                    <span className="text-[10px] text-slate-500">{m.category}</span>
                   </div>
                 </button>
               ))
             ) : (
-              <div className="p-4 text-center text-xs text-gray-500 space-y-1">
-                <p className="font-semibold text-gray-700">No exact medicine matches "{query}"</p>
-                <p className="text-[11px]">Press Search to view all catalog options and symptom matches.</p>
+              <div className="p-5 text-center text-xs text-slate-500 space-y-1">
+                <p className="font-semibold text-navy-900">
+                  No direct match for &ldquo;{query}&rdquo;
+                </p>
+                <p>Press Search to filter the full medication &amp; symptom index.</p>
               </div>
             )}
           </div>
@@ -198,11 +243,14 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
           <button
             type="button"
             onClick={() => executeSearch()}
-            className="w-full px-4 py-2 bg-gray-50 hover:bg-teal-50 text-teal-700 hover:text-teal-800 text-xs font-semibold text-center transition-colors block border-t border-gray-100"
+            className="w-full px-4 py-2.5 bg-surface-canvas hover:bg-clinical-50 text-clinical-700 text-xs font-bold text-center transition-colors flex items-center justify-center gap-1.5 border-t border-slate-200"
           >
-            {isQueryEmpty
-              ? `Browse all ${medicines.length} medicines in Search List →`
-              : `View all ${allMatches.length} results for "${query}" in Search List →`}
+            <span>
+              {isQueryEmpty
+                ? `Browse all ${medicines.length} medicines in Catalog`
+                : `View all ${allMatches.length} results for "${query}"`}
+            </span>
+            <ArrowRight size={13} aria-hidden="true" />
           </button>
         </div>
       )}

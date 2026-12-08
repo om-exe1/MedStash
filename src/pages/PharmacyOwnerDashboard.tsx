@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Store,
@@ -10,78 +10,120 @@ import {
   Plus,
   Phone,
   QrCode,
-  ShieldCheck,
   TrendingUp,
   User,
   PackageCheck,
   BadgeAlert,
-  X,
-  ExternalLink
+  ExternalLink,
+  Camera,
+  AlertTriangle,
+  XCircle,
+  History,
+  RefreshCw,
 } from "lucide-react";
-import { useApp, Reservation } from "../context/AppContext";
-import { Medicine, PharmacyStock, Pharmacy } from "../data/mockData";
+import { useApp } from "../context/AppContext";
+import { api, isAbortError } from "../services/api";
+import { InventoryAuditLogEntry, QrVerificationResult } from "../types/domain";
+import {
+  Badge,
+  FreshnessBadge,
+  ReservationStatusBadge,
+  RxBadge,
+  StockStatusBadge,
+  VerificationBadge,
+} from "../components/ui/Badge";
+import { DialogModal } from "../components/ui/DialogModal";
+import { CardSkeletonGrid, EmptyState, ErrorState } from "../components/ui/StateViews";
 
 export const PharmacyOwnerDashboard: React.FC = () => {
   const {
     currentUser,
     medicines,
     pharmacies,
+    loadingPharmacies,
+    pharmaciesError,
     reservations,
+    refreshData,
     updatePharmacyStock,
     addMedicineToPharmacy,
     addMedicine,
     completeReservation,
     cancelReservation,
     createReservation,
-    verifyCode,
-    addToast
+    addToast,
   } = useApp();
 
-  const currentPharmacyId = currentUser.pharmacyId || "xyz-pharmacy";
-  const [selectedPharmacyId, setSelectedPharmacyId] = useState<string>(currentPharmacyId);
+  const assignedPharmacyId = currentUser?.pharmacyId || "";
+  const pharmacy = pharmacies.find((p) => p.id === assignedPharmacyId) || null;
 
-  const pharmacy = pharmacies.find((p) => p.id === selectedPharmacyId) || pharmacies[0];
-
-  const [activeTab, setActiveTab] = useState<"inventory" | "patients" | "walkin">("inventory");
-
-  // Inventory search & filter
+  const [activeTab, setActiveTab] = useState<"inventory" | "patients" | "walkin" | "audit">("inventory");
   const [searchQuery, setSearchQuery] = useState<string>("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "Available" | "Low stock" | "Out of stock">("all");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "Available" | "Low stock" | "Out of stock"
+  >("all");
+  const [auditLogs, setAuditLogs] = useState<InventoryAuditLogEntry[]>([]);
+  const [loadingAudit, setLoadingAudit] = useState<boolean>(false);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditMedicineFilter, setAuditMedicineFilter] = useState<string>("");
+  const [auditSourceFilter, setAuditSourceFilter] = useState<string>("");
 
-  // Pass code verification
   const [verifyCodeInput, setVerifyCodeInput] = useState<string>("");
-  const [verifiedReservation, setVerifiedReservation] = useState<Reservation | null>(null);
+  const [qrVerifyResult, setQrVerifyResult] = useState<QrVerificationResult | null>(null);
+  const [qrVerifyError, setQrVerifyError] = useState<string | null>(null);
+  const [qrVerifying, setQrVerifying] = useState<boolean>(false);
+  const [scannerOpen, setScannerOpen] = useState<boolean>(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
-  // Add Medicine Modal
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
   const [modalMode, setModalMode] = useState<"directory" | "new">("directory");
   const [selectedMedToAdd, setSelectedMedToAdd] = useState<string>("");
   const [customMedName, setCustomMedName] = useState<string>("");
   const [customMedGeneric, setCustomMedGeneric] = useState<string>("");
   const [customMedStrength, setCustomMedStrength] = useState<string>("500 mg");
-  const [customMedCategory, setCustomMedCategory] = useState<"Pain relief" | "Antibiotic" | "Allergy" | "Cold & flu" | "Digestive">("Pain relief");
+  const [customMedCategory, setCustomMedCategory] = useState<
+    "Pain relief" | "Antibiotic" | "Allergy" | "Cold & flu" | "Digestive"
+  >("Pain relief");
   const [customMedRx, setCustomMedRx] = useState<boolean>(false);
   const [addQuantity, setAddQuantity] = useState<number>(25);
   const [addPrice, setAddPrice] = useState<number>(40);
   const [addStatus, setAddStatus] = useState<"Available" | "Low stock">("Available");
 
-  // Walk-in Form
   const [walkinName, setWalkinName] = useState<string>("");
   const [walkinPhone, setWalkinPhone] = useState<string>("");
-  const [walkinMedId, setWalkinMedId] = useState<string>(medicines[0]?.id || "dolo-650");
+  const [walkinMedId, setWalkinMedId] = useState<string>(medicines[0]?.id || "");
   const [walkinQty, setWalkinQty] = useState<number>(1);
+  const [walkinSubmitting, setWalkinSubmitting] = useState<boolean>(false);
+  const [busyReservationId, setBusyReservationId] = useState<string | null>(null);
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
 
-  // Filtered inventory list
+  const commitPriceDraft = (medicineId: string, currentPrice: number | null | undefined) => {
+    if (!pharmacy) return;
+    const raw = priceDrafts[medicineId];
+    if (raw === undefined) return;
+    const parsed = parseFloat(raw);
+    setPriceDrafts((prev) => {
+      const next = { ...prev };
+      delete next[medicineId];
+      return next;
+    });
+    if (Number.isNaN(parsed)) return;
+    const nextPrice = Math.max(1, Math.round(parsed * 100) / 100);
+    if (currentPrice != null && Math.abs(nextPrice - currentPrice) < 0.001) return;
+    updatePharmacyStock(pharmacy.id, medicineId, { price: nextPrice }).catch(() => {});
+  };
+
+  const addModalTitleId = useId();
+  const verifyInputId = useId();
+
   const storeInventoryList = useMemo(() => {
+    if (!pharmacy) return [];
     return Object.entries(pharmacy.inventory)
-      .map(([medId, stock]) => {
-        const med = medicines.find((m) => m.id === medId);
-        return {
-          medicineId: medId,
-          medicine: med,
-          stock
-        };
-      })
+      .map(([medId, stock]) => ({
+        medicineId: medId,
+        medicine: medicines.find((m) => m.id === medId),
+        stock,
+      }))
       .filter((item) => {
         if (!item.medicine) return false;
         const matchesQuery =
@@ -89,242 +131,440 @@ export const PharmacyOwnerDashboard: React.FC = () => {
           item.medicine.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
           item.medicine.generic.toLowerCase().includes(searchQuery.toLowerCase()) ||
           item.medicine.category.toLowerCase().includes(searchQuery.toLowerCase());
-
         const matchesStatus = statusFilter === "all" || item.stock.status === statusFilter;
         return matchesQuery && matchesStatus;
       });
-  }, [pharmacy.inventory, searchQuery, statusFilter]);
+  }, [pharmacy, medicines, searchQuery, statusFilter]);
 
-  // Reservations targeting this specific pharmacy
+  if (pharmaciesError && !pharmacy) {
+    return (
+      <main className="max-w-3xl mx-auto px-4 py-12">
+        <ErrorState
+          title="Unable to Load Assigned Store"
+          message={pharmaciesError}
+          onRetry={() => refreshData()}
+        />
+      </main>
+    );
+  }
+
+  if (!pharmacy) {
+    return (
+      <main className="max-w-3xl mx-auto px-4 py-14">
+        <EmptyState
+          icon={<Store size={26} aria-hidden="true" />}
+          title="Pharmacy Store Record Unavailable"
+          description={
+            loadingPharmacies
+              ? "Synchronizing your assigned pharmacy store from the backend..."
+              : "Your owner account is not linked to an active pharmacy record."
+          }
+        />
+      </main>
+    );
+  }
+
   const storeReservations = reservations.filter((r) => r.pharmacyId === pharmacy.id);
-  const pendingReservations = storeReservations.filter((r) => r.status === "Confirmed" || r.status === "Ready for pickup");
+  const pendingReservations = storeReservations.filter(
+    (r) => r.status === "Confirmed" || r.status === "Ready for pickup"
+  );
   const completedReservations = storeReservations.filter((r) => r.status === "Picked Up");
 
   const totalItemsCount = Object.keys(pharmacy.inventory).length;
   const lowStockCount = Object.values(pharmacy.inventory).filter(
-    (s) => s.status === "Low stock" || s.quantity <= 5
+    (s) => s.status === "Low stock" || (s.quantity !== null && s.quantity <= 5)
   ).length;
   const pendingValue = pendingReservations.reduce((sum, r) => sum + r.totalPrice, 0);
 
+  const stopCameraScanner = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setScannerOpen(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
+
+  const fetchAuditLogs = (signal?: AbortSignal) => {
+    if (!pharmacy) return Promise.resolve();
+    setLoadingAudit(true);
+    setAuditError(null);
+    return api
+      .getPharmacyAuditHistory(
+        pharmacy.id,
+        {
+          medicineId: auditMedicineFilter || undefined,
+          updateSource: auditSourceFilter || undefined,
+          limit: 100,
+        },
+        { signal }
+      )
+      .then((logs) => {
+        setAuditLogs(logs);
+      })
+      .catch((err) => {
+        if (isAbortError(err)) return;
+        setAuditError(err instanceof Error ? err.message : "Could not load audit history.");
+      })
+      .finally(() => {
+        if (!signal?.aborted) {
+          setLoadingAudit(false);
+        }
+      });
+  };
+
+  useEffect(() => {
+    if (activeTab !== "audit" || !pharmacy) return;
+    const controller = new AbortController();
+    fetchAuditLogs(controller.signal);
+    return () => controller.abort();
+  }, [activeTab, pharmacy?.id, auditMedicineFilter, auditSourceFilter]);
+
+  const runQrVerify = async (rawValue: string, completePickup = false) => {
+    const clean = rawValue.trim();
+    if (!clean) return;
+    setQrVerifying(true);
+    setQrVerifyError(null);
+    try {
+      const result = await api.verifyReservationQr(clean, completePickup);
+      setQrVerifyResult(result);
+      if (completePickup) {
+        await refreshData();
+        addToast("Pickup Verified & Dispensed", result.message, "success");
+      } else if (result.alreadyVerified) {
+        addToast("Duplicate Pickup Blocked", result.message, "error");
+      } else if (!result.valid) {
+        addToast("Invalid or Cancelled Pass", result.message, "error");
+      } else {
+        addToast("QR Pass Validated", result.message, "success");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not verify reservation QR";
+      setQrVerifyError(msg);
+      if (completePickup) {
+        await refreshData();
+      }
+      addToast("Verification Error", msg, "error");
+    } finally {
+      setQrVerifying(false);
+    }
+  };
+
   const handleVerifyCode = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clean = verifyCodeInput.trim().toUpperCase();
-    if (!clean) return;
-    const found = await verifyCode(clean);
-    if (found) {
-      setVerifiedReservation(found);
-      addToast("Pass Verified", `Matched patient: ${found.patientName} (${found.medicineName})`, "success");
-    } else {
-      setVerifiedReservation(null);
-      addToast("Not Found", `No active reservation found for code "${verifyCodeInput}"`, "error");
+    await runQrVerify(verifyCodeInput, false);
+  };
+
+  const handleStartQrCamera = async () => {
+    if (scannerOpen) {
+      stopCameraScanner();
+      return;
+    }
+    const BarcodeDetectorCtor = (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector as
+      | (new (opts: { formats: string[] }) => {
+          detect: (src: HTMLVideoElement) => Promise<Array<{ rawValue?: string }>>;
+        })
+      | undefined;
+
+    if (!navigator.mediaDevices?.getUserMedia || !BarcodeDetectorCtor) {
+      addToast(
+        "Camera Scanner Unsupported",
+        "Your browser does not support native QR camera scanning. Paste or type the reservation code instead.",
+        "info"
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+      });
+      streamRef.current = stream;
+      setScannerOpen(true);
+
+      const detector = new BarcodeDetectorCtor({ formats: ["qr_code"] });
+      const scanFrame = async () => {
+        if (!streamRef.current || !videoRef.current) return;
+        try {
+          if (videoRef.current.readyState >= 2) {
+            const detected = await detector.detect(videoRef.current);
+            const raw = detected[0]?.rawValue;
+            if (raw) {
+              setVerifyCodeInput(raw);
+              stopCameraScanner();
+              await runQrVerify(raw, false);
+              return;
+            }
+          }
+        } catch {
+          // Continue scanning frames cleanly
+        }
+        if (streamRef.current) {
+          requestAnimationFrame(scanFrame);
+        }
+      };
+
+      setTimeout(() => {
+        if (videoRef.current && streamRef.current) {
+          videoRef.current.srcObject = streamRef.current;
+          videoRef.current.play().catch(() => {});
+          requestAnimationFrame(scanFrame);
+        }
+      }, 60);
+    } catch {
+      stopCameraScanner();
+      addToast(
+        "Camera Permission Denied",
+        "Allow camera access or enter the reservation pass code manually.",
+        "error"
+      );
     }
   };
 
   const handleAddMedicineSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (modalMode === "directory") {
-      if (!selectedMedToAdd) return;
-      addMedicineToPharmacy(pharmacy.id, selectedMedToAdd, {
-        price: addPrice,
-        quantity: addQuantity,
-        status: addStatus,
-        lastUpdated: "Just now"
-      });
-      setIsAddModalOpen(false);
-      setSelectedMedToAdd("");
-      addToast("Medicine Added", "Added item to store catalog", "success");
-    } else {
-      if (!customMedName.trim() || !customMedGeneric.trim()) return;
-      const created = await addMedicine({
-        name: customMedName.trim(),
-        generic: customMedGeneric.trim(),
-        strength: customMedStrength,
-        category: customMedCategory,
-        form: "Tablet",
-        basePrice: addPrice,
-        prescriptionRequired: customMedRx
-      });
-      addMedicineToPharmacy(pharmacy.id, created.id, {
-        price: addPrice,
-        quantity: addQuantity,
-        status: addQuantity > 5 ? "Available" : "Low stock",
-        lastUpdated: "Just now"
-      });
-      setIsAddModalOpen(false);
-      setCustomMedName("");
-      setCustomMedGeneric("");
-      addToast("New Medicine Created", `${created.name} added to global catalog & store!`, "success");
+    try {
+      if (modalMode === "directory") {
+        if (!selectedMedToAdd) return;
+        await addMedicineToPharmacy(pharmacy.id, selectedMedToAdd, {
+          price: addPrice,
+          quantity: addQuantity,
+          status: addStatus,
+        });
+        setIsAddModalOpen(false);
+        setSelectedMedToAdd("");
+      } else {
+        if (!customMedName.trim() || !customMedGeneric.trim()) return;
+        const created = await addMedicine({
+          name: customMedName.trim(),
+          generic: customMedGeneric.trim(),
+          strength: customMedStrength,
+          category: customMedCategory,
+          form: "Tablet",
+          basePrice: addPrice,
+          prescriptionRequired: customMedRx,
+        });
+        await addMedicineToPharmacy(pharmacy.id, created.id, {
+          price: addPrice,
+          quantity: addQuantity,
+          status: addQuantity > 5 ? "Available" : "Low stock",
+        });
+        setIsAddModalOpen(false);
+        setCustomMedName("");
+        setCustomMedGeneric("");
+      }
+    } catch {
+      // Toast handled by AppContext
     }
   };
 
-  const handleWalkinSubmit = (e: React.FormEvent) => {
+  const handleWalkinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetMed = medicines.find((m) => m.id === walkinMedId);
+    const targetMed = medicines.find((m) => m.id === (walkinMedId || medicines[0]?.id));
     if (!targetMed) return;
 
-    createReservation({
-      medicine: targetMed,
-      pharmacy,
-      quantity: walkinQty,
-      patientName: walkinName || "Walk-in Patient",
-      patientPhone: walkinPhone || "+91 99999 00000",
-      timeSlot: "Counter walk-in"
-    });
-
-    setTimeout(() => {
-      const latest = reservations[0];
-      if (latest) completeReservation(latest.id);
-    }, 100);
-
-    setWalkinName("");
-    setWalkinPhone("");
-    addToast("Recorded & Dispensed", `${walkinQty}x ${targetMed.name} recorded. Stock updated.`, "success");
+    setWalkinSubmitting(true);
+    try {
+      const created = await createReservation({
+        medicine: targetMed,
+        pharmacy,
+        quantity: walkinQty,
+        patientName: walkinName.trim() || "Walk-in Patient",
+        patientPhone: walkinPhone.trim(),
+        timeSlot: "Counter walk-in",
+      });
+      await completeReservation(created.id);
+      setWalkinName("");
+      setWalkinPhone("");
+    } catch {
+      // Toast handled in AppContext
+    } finally {
+      setWalkinSubmitting(false);
+    }
   };
 
+  const stockedMedicines = medicines.filter((m) => Boolean(pharmacy.inventory[m.id]));
+
   return (
-    <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Store Identity Banner */}
-      <section className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center shrink-0 border border-teal-100">
-            <Store size={26} />
+    <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      {/* Pharmacy Store Banner */}
+      <section className="med-section-panel flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-start sm:items-center gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-navy-900 text-teal-300 flex items-center justify-center shrink-0 shadow-sm">
+            <Store size={24} aria-hidden="true" />
           </div>
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-[11px] font-semibold text-teal-800 bg-teal-50 px-2.5 py-0.5 rounded border border-teal-200">
-                Chemist Portal
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[11px] font-bold text-clinical-700 bg-clinical-50 px-2.5 py-0.5 rounded-full border border-clinical-100">
+                Pharmacy Partner Portal
               </span>
-              <span className="text-[11px] text-gray-500 flex items-center gap-1">
-                <ShieldCheck size={12} className="text-teal-600" /> Verified Partner
-              </span>
+              <VerificationBadge pharmacy={pharmacy} />
             </div>
-            <h1 className="text-2xl font-bold text-gray-900">{pharmacy.name}</h1>
-            <p className="text-xs text-gray-500">
-              {pharmacy.address} · Phone: <strong>{pharmacy.phone}</strong>
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-navy-900">
+              {pharmacy.name}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-600">
+              {pharmacy.address} · Phone:{" "}
+              <strong className="text-navy-900">{pharmacy.phone || "Not listed"}</strong>
             </p>
           </div>
         </div>
 
-        {/* Branch Switcher & Public View */}
-        <div className="flex items-center gap-3">
-          <div className="text-xs">
-            <label className="text-gray-400 block mb-0.5 font-medium">Switch Branch:</label>
-            <select
-              value={selectedPharmacyId}
-              onChange={(e) => setSelectedPharmacyId(e.target.value)}
-              className="med-select py-1.5 px-2.5 text-xs"
-            >
-              {pharmacies.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.area})
-                </option>
-              ))}
-            </select>
-          </div>
+        <Link
+          to={`/search?q=${encodeURIComponent(pharmacy.name)}`}
+          className="btn-outline btn-sm self-start md:self-auto"
+        >
+          <ExternalLink size={13} aria-hidden="true" /> Public Store Listing
+        </Link>
+      </section>
 
-          <Link
-            to={`/search?q=${encodeURIComponent(pharmacy.name)}`}
-            className="btn-outline btn-sm text-xs mt-3.5"
-          >
-            <ExternalLink size={12} /> Public Storefront
-          </Link>
+      {/* KPI Metrics Row */}
+      <section aria-label="Store metrics" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="med-card p-4 sm:p-5">
+          <div className="flex items-center justify-between text-clinical-700 mb-2">
+            <Pill size={20} aria-hidden="true" />
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              Inventory
+            </span>
+          </div>
+          <span className="text-2xl font-extrabold text-navy-900 tabular-nums block">
+            {totalItemsCount}
+          </span>
+          <span className="text-xs text-slate-600 font-medium">Listed Medications</span>
+        </div>
+
+        <div className="med-card p-4 sm:p-5">
+          <div className="flex items-center justify-between text-teal-600 mb-2">
+            <ShoppingBag size={20} aria-hidden="true" />
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              Active Holds
+            </span>
+          </div>
+          <span className="text-2xl font-extrabold text-navy-900 tabular-nums block">
+            {pendingReservations.length}
+          </span>
+          <span className="text-xs text-slate-600 font-medium">Awaiting Pickup</span>
+        </div>
+
+        <div className="med-card p-4 sm:p-5">
+          <div className="flex items-center justify-between text-navy-700 mb-2">
+            <TrendingUp size={20} aria-hidden="true" />
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              Receivable
+            </span>
+          </div>
+          <span className="text-2xl font-extrabold text-navy-900 tabular-nums block">
+            ₹{pendingValue}
+          </span>
+          <span className="text-xs text-slate-600 font-medium">Pending Counter Value</span>
+        </div>
+
+        <div className="med-card p-4 sm:p-5">
+          <div className="flex items-center justify-between text-amber-600 mb-2">
+            <BadgeAlert size={20} aria-hidden="true" />
+            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+              Alerts
+            </span>
+          </div>
+          <span className="text-2xl font-extrabold text-navy-900 tabular-nums block">
+            {lowStockCount}
+          </span>
+          <span className="text-xs text-slate-600 font-medium">Low Stock (&le;5 units)</span>
         </div>
       </section>
 
-      {/* KPI Summary Tiles */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-          <div className="flex items-center justify-between text-teal-600 mb-2">
-            <Pill size={20} />
-            <span className="text-xs font-semibold text-gray-400">Inventory</span>
-          </div>
-          <span className="text-2xl font-bold text-gray-900 block">{totalItemsCount}</span>
-          <span className="text-xs text-gray-500">Catalog Medicines</span>
-        </div>
-
-        <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-          <div className="flex items-center justify-between text-blue-600 mb-2">
-            <ShoppingBag size={20} />
-            <span className="text-xs font-semibold text-gray-400">Pending</span>
-          </div>
-          <span className="text-2xl font-bold text-gray-900 block">{pendingReservations.length}</span>
-          <span className="text-xs text-gray-500">Pickup Holds</span>
-        </div>
-
-        <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-          <div className="flex items-center justify-between text-purple-600 mb-2">
-            <TrendingUp size={20} />
-            <span className="text-xs font-semibold text-gray-400">Receivable</span>
-          </div>
-          <span className="text-2xl font-bold text-gray-900 block">₹{pendingValue}</span>
-          <span className="text-xs text-gray-500">Counter Collection</span>
-        </div>
-
-        <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
-          <div className="flex items-center justify-between text-amber-600 mb-2">
-            <BadgeAlert size={20} />
-            <span className="text-xs font-semibold text-gray-400">Restock</span>
-          </div>
-          <span className="text-2xl font-bold text-gray-900 block">{lowStockCount}</span>
-          <span className="text-xs text-gray-500">Low Stock Alerts (&le;5)</span>
-        </div>
-      </div>
-
-      {/* Navigation Sub-Tabs */}
-      <div className="flex border-b border-gray-200 gap-4 text-sm font-semibold">
+      {/* Navigation Tabs */}
+      <div
+        role="tablist"
+        aria-label="Store portal sections"
+        className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === "inventory"}
           onClick={() => setActiveTab("inventory")}
-          className={`pb-3 border-b-2 transition-colors flex items-center gap-2 ${
+          className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
             activeTab === "inventory"
-              ? "border-teal-600 text-teal-700 font-bold"
-              : "border-transparent text-gray-500 hover:text-gray-800"
+              ? "bg-navy-900 text-white shadow-xs"
+              : "text-slate-600 hover:text-navy-900 hover:bg-white"
           }`}
         >
-          <Pill size={16} /> Stock Management ({totalItemsCount})
+          <Pill size={15} aria-hidden="true" /> Stock Management ({totalItemsCount})
         </button>
 
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === "patients"}
           onClick={() => setActiveTab("patients")}
-          className={`pb-3 border-b-2 transition-colors flex items-center gap-2 ${
+          className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
             activeTab === "patients"
-              ? "border-teal-600 text-teal-700 font-bold"
-              : "border-transparent text-gray-500 hover:text-gray-800"
+              ? "bg-navy-900 text-white shadow-xs"
+              : "text-slate-600 hover:text-navy-900 hover:bg-white"
           }`}
         >
-          <ShoppingBag size={16} /> Patient Pickups ({pendingReservations.length})
+          <ShoppingBag size={15} aria-hidden="true" /> Patient Pickups ({pendingReservations.length})
         </button>
 
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === "walkin"}
           onClick={() => setActiveTab("walkin")}
-          className={`pb-3 border-b-2 transition-colors flex items-center gap-2 ${
+          className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
             activeTab === "walkin"
-              ? "border-teal-600 text-teal-700 font-bold"
-              : "border-transparent text-gray-500 hover:text-gray-800"
+              ? "bg-navy-900 text-white shadow-xs"
+              : "text-slate-600 hover:text-navy-900 hover:bg-white"
           }`}
         >
-          <Plus size={16} /> Record Walk-in Sale
+          <Plus size={15} aria-hidden="true" /> Record Walk-in Sale
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "audit"}
+          onClick={() => setActiveTab("audit")}
+          className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
+            activeTab === "audit"
+              ? "bg-navy-900 text-white shadow-xs"
+              : "text-slate-600 hover:text-navy-900 hover:bg-white"
+          }`}
+        >
+          <History size={15} aria-hidden="true" /> Audit History
         </button>
       </div>
 
-      {/* TAB 1: Inventory & Stock Management */}
+      {/* TAB 1: Stock Management */}
       {activeTab === "inventory" && (
-        <div className="space-y-4">
+        <div role="tabpanel" className="space-y-4">
           {/* Toolbar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white border border-gray-200 rounded-xl p-4 shadow-sm text-xs">
-            <div className="flex items-center gap-2 flex-1 max-w-md">
-              <div className="relative w-full">
-                <Search size={15} className="absolute left-3 top-2.5 text-gray-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter stock by name, generic, or category..."
-                  className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs text-gray-800 focus:outline-none focus:ring-1 focus:ring-teal-500"
-                />
-              </div>
+          <div className="med-card p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+            <div className="relative flex-1 max-w-md">
+              <label htmlFor="owner-stock-search" className="visually-hidden">
+                Filter store inventory
+              </label>
+              <Search
+                size={15}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                aria-hidden="true"
+              />
+              <input
+                id="owner-stock-search"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter stock by name, salt, or category..."
+                className="w-full pl-9 pr-3 py-2 min-h-[40px] bg-surface-canvas border border-slate-300 rounded-xl text-xs text-navy-900 focus:bg-white focus:outline-none focus:border-clinical-600"
+              />
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
@@ -332,11 +572,12 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                 <button
                   key={s}
                   type="button"
+                  aria-pressed={statusFilter === s}
                   onClick={() => setStatusFilter(s)}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  className={`px-3 py-2 rounded-xl text-xs font-semibold transition-colors ${
                     statusFilter === s
-                      ? "bg-teal-600 text-white font-semibold"
-                      : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                      ? "bg-navy-900 text-white"
+                      : "bg-surface-canvas text-slate-700 hover:bg-surface-subtle border border-slate-200"
                   }`}
                 >
                   {s === "all" ? "All Status" : s}
@@ -346,307 +587,549 @@ export const PharmacyOwnerDashboard: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setIsAddModalOpen(true)}
-                className="btn-primary btn-sm ml-auto sm:ml-2 text-xs"
+                className="btn-primary btn-sm ml-auto lg:ml-2"
               >
-                <Plus size={14} /> Add Medicine
+                <Plus size={14} aria-hidden="true" /> Add Medicine
               </button>
             </div>
           </div>
 
-          {/* Stock Table */}
-          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-gray-50 border-b border-gray-200 text-gray-500 uppercase font-semibold text-[11px]">
-                <tr>
-                  <th className="py-3 px-4">Medicine & Salt</th>
-                  <th className="py-3 px-3">Category</th>
-                  <th className="py-3 px-3">Stock Status</th>
-                  <th className="py-3 px-3">Units in Stock</th>
-                  <th className="py-3 px-3">Counter Price (₹)</th>
-                  <th className="py-3 px-3 text-right">Quick Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 text-gray-700">
+          {storeInventoryList.length === 0 ? (
+            <EmptyState
+              icon={<Pill size={24} aria-hidden="true" />}
+              title="No Matching Inventory Items"
+              description="Adjust your stock filter or add a new medicine to your pharmacy catalog."
+              action={
+                <button
+                  type="button"
+                  onClick={() => setIsAddModalOpen(true)}
+                  className="btn-primary btn-sm"
+                >
+                  <Plus size={14} aria-hidden="true" /> Add Medicine
+                </button>
+              }
+            />
+          ) : (
+            <>
+              {/* Desktop Table */}
+              <div className="hidden md:block med-card p-0 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <caption className="visually-hidden">
+                      Inventory management table for {pharmacy.name}
+                    </caption>
+                    <thead className="bg-surface-canvas border-b border-slate-200 text-slate-500 uppercase font-bold text-[11px] tracking-wider">
+                      <tr>
+                        <th scope="col" className="py-3.5 px-3 lg:px-4">Medicine &amp; Salt</th>
+                        <th scope="col" className="hidden lg:table-cell py-3.5 px-3">Category</th>
+                        <th scope="col" className="py-3.5 px-2.5 lg:px-3">Stock Status</th>
+                        <th scope="col" className="py-3.5 px-2.5 lg:px-3">Units</th>
+                        <th scope="col" className="py-3.5 px-2.5 lg:px-3">Price (₹)</th>
+                        <th scope="col" className="py-3.5 px-3 lg:px-4 text-right">Quick Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                      {storeInventoryList.map(({ medicineId, medicine, stock }) => {
+                        if (!medicine) return null;
+                        return (
+                          <tr key={medicineId} className="hover:bg-surface-canvas/60 transition-colors">
+                            <th scope="row" className="py-3.5 px-4 font-normal text-left">
+                              <strong className="text-navy-900 font-bold block text-sm">
+                                {medicine.name}
+                              </strong>
+                              <span className="text-slate-500 text-[11px] block">
+                                {medicine.generic} · {medicine.strength}
+                              </span>
+                              <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                                <FreshnessBadge stock={stock} />
+                                {stock.updateSourceLabel && (
+                                  <span className="text-[10px] text-slate-500">
+                                    via {stock.updateSourceLabel}
+                                  </span>
+                                )}
+                              </div>
+                            </th>
+
+                            <td className="hidden lg:table-cell py-3.5 px-3">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="px-2 py-0.5 rounded-full bg-surface-canvas border border-slate-200 text-slate-700 text-[11px] font-semibold">
+                                  {medicine.category}
+                                </span>
+                                {medicine.prescriptionRequired && (
+                                  <RxBadge prescriptionRequired />
+                                )}
+                              </div>
+                            </td>
+
+                            <td className="py-3.5 px-3">
+                              <select
+                                aria-label={`Stock status for ${medicine.name}`}
+                                value={stock.status}
+                                onChange={(e) =>
+                                  updatePharmacyStock(pharmacy.id, medicineId, {
+                                    status: e.target.value as
+                                      | "Available"
+                                      | "Low stock"
+                                      | "Out of stock",
+                                  }).catch(() => {})
+                                }
+                                className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-navy-900 font-semibold"
+                              >
+                                <option value="Available">Available</option>
+                                <option value="Low stock">Low stock (&lt;5)</option>
+                                <option value="Out of stock">Out of stock</option>
+                              </select>
+                            </td>
+
+                            <td className="py-3.5 px-3">
+                              <div className="inline-flex items-center border border-slate-300 rounded-xl overflow-hidden bg-white">
+                                <button
+                                  type="button"
+                                  aria-label={`Decrease quantity of ${medicine.name}`}
+                                  onClick={() => {
+                                    const newQty = Math.max(0, (stock.quantity ?? 0) - 1);
+                                    updatePharmacyStock(pharmacy.id, medicineId, {
+                                      quantity: newQty,
+                                      status:
+                                        newQty === 0
+                                          ? "Out of stock"
+                                          : newQty < 5
+                                          ? "Low stock"
+                                          : "Available",
+                                    }).catch(() => {});
+                                  }}
+                                  className="px-2.5 py-1.5 text-slate-700 hover:bg-surface-subtle font-bold"
+                                >
+                                  -
+                                </button>
+                                <span className="w-10 text-center font-extrabold text-navy-900 text-xs tabular-nums">
+                                  {stock.quantity ?? 0}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={`Increase quantity of ${medicine.name}`}
+                                  onClick={() => {
+                                    const newQty = (stock.quantity ?? 0) + 1;
+                                    updatePharmacyStock(pharmacy.id, medicineId, {
+                                      quantity: newQty,
+                                      status: newQty >= 5 ? "Available" : "Low stock",
+                                    }).catch(() => {});
+                                  }}
+                                  className="px-2.5 py-1.5 text-slate-700 hover:bg-surface-subtle font-bold"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </td>
+
+                            <td className="py-3.5 px-2.5 lg:px-3">
+                              <div className="flex items-center gap-1">
+                                <span className="text-slate-500 font-bold">₹</span>
+                                <input
+                                  type="number"
+                                  aria-label={`Counter price for ${medicine.name}`}
+                                  min="1"
+                                  step="any"
+                                  value={priceDrafts[medicineId] ?? String(stock.price ?? 1)}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setPriceDrafts((prev) => ({ ...prev, [medicineId]: val }));
+                                  }}
+                                  onBlur={() => commitPriceDraft(medicineId, stock.price)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.currentTarget.blur();
+                                    }
+                                  }}
+                                  className="w-16 lg:w-20 px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-navy-900 tabular-nums"
+                                />
+                              </div>
+                            </td>
+
+                            <td className="py-3.5 px-3 lg:px-4 text-right whitespace-nowrap">
+                              {stock.status === "Available" ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updatePharmacyStock(pharmacy.id, medicineId, {
+                                      status: "Out of stock",
+                                      quantity: 0,
+                                    }).catch(() => {})
+                                  }
+                                  className="btn-danger btn-sm"
+                                >
+                                  Mark Out
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updatePharmacyStock(pharmacy.id, medicineId, {
+                                      status: "Available",
+                                      quantity: 20,
+                                    }).catch(() => {})
+                                  }
+                                  className="btn-secondary btn-sm text-emerald-800 bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
+                                >
+                                  Restock (20)
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Mobile Stock Cards */}
+              <div className="md:hidden space-y-3">
                 {storeInventoryList.map(({ medicineId, medicine, stock }) => {
                   if (!medicine) return null;
                   return (
-                    <tr key={medicineId} className="hover:bg-gray-50/70 transition-colors">
-                      {/* Name */}
-                      <td className="py-3 px-4">
-                        <strong className="text-gray-900 font-semibold block text-sm">
-                          {medicine.name}
-                        </strong>
-                        <span className="text-gray-500 text-[11px]">
-                          {medicine.generic} · {medicine.strength}
-                        </span>
-                      </td>
-
-                      {/* Classification */}
-                      <td className="py-3 px-3">
-                        <div className="flex items-center gap-1.5">
-                          <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-600 text-[11px] font-medium">
-                            {medicine.category}
+                    <div key={medicineId} className="med-card space-y-3 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <strong className="text-sm font-extrabold text-navy-900 block">
+                            {medicine.name}
+                          </strong>
+                          <span className="text-[11px] text-slate-500">
+                            {medicine.generic} · {medicine.strength}
                           </span>
-                          {medicine.prescriptionRequired && (
-                            <span className="badge-rx">Rx</span>
-                          )}
                         </div>
-                      </td>
+                        <StockStatusBadge stock={stock} pharmacySource={pharmacy.dataSource} />
+                      </div>
 
-                      {/* Status Dropdown */}
-                      <td className="py-3 px-3">
-                        <select
-                          value={stock.status}
-                          onChange={(e) =>
-                            updatePharmacyStock(pharmacy.id, medicineId, {
-                              status: e.target.value as any
-                            })
-                          }
-                          className="px-2 py-1 bg-white border border-gray-300 rounded text-xs text-gray-800 font-medium"
-                        >
-                          <option value="Available">Available</option>
-                          <option value="Low stock">Low stock (&lt;5)</option>
-                          <option value="Out of stock">Out of stock</option>
-                        </select>
-                      </td>
-
-                      {/* Quantity Stepper */}
-                      <td className="py-3 px-3">
-                        <div className="flex items-center border border-gray-300 rounded max-w-[100px] overflow-hidden bg-white">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const newQty = Math.max(0, stock.quantity - 1);
-                              updatePharmacyStock(pharmacy.id, medicineId, {
-                                quantity: newQty,
-                                status: newQty === 0 ? "Out of stock" : newQty < 5 ? "Low stock" : "Available"
-                              });
-                            }}
-                            className="px-2 py-0.5 text-gray-600 hover:bg-gray-100"
-                          >
-                            -
-                          </button>
-                          <span className="flex-1 text-center font-bold text-gray-800 text-xs">
-                            {stock.quantity}
+                      <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                            Units
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const newQty = stock.quantity + 1;
-                              updatePharmacyStock(pharmacy.id, medicineId, {
-                                quantity: newQty,
-                                status: newQty >= 5 ? "Available" : "Low stock"
-                              });
-                            }}
-                            className="px-2 py-0.5 text-gray-600 hover:bg-gray-100"
-                          >
-                            +
-                          </button>
+                          <div className="flex items-center border border-slate-300 rounded-xl bg-white overflow-hidden">
+                            <button
+                              type="button"
+                              aria-label={`Decrease quantity of ${medicine.name}`}
+                              onClick={() => {
+                                const newQty = Math.max(0, (stock.quantity ?? 0) - 1);
+                                updatePharmacyStock(pharmacy.id, medicineId, {
+                                  quantity: newQty,
+                                  status:
+                                    newQty === 0
+                                      ? "Out of stock"
+                                      : newQty < 5
+                                      ? "Low stock"
+                                      : "Available",
+                                }).catch(() => {});
+                              }}
+                              className="px-3 py-2 text-slate-700 hover:bg-surface-subtle font-bold"
+                            >
+                              -
+                            </button>
+                            <span className="flex-1 text-center font-extrabold text-navy-900 tabular-nums">
+                              {stock.quantity ?? 0}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Increase quantity of ${medicine.name}`}
+                              onClick={() => {
+                                const newQty = (stock.quantity ?? 0) + 1;
+                                updatePharmacyStock(pharmacy.id, medicineId, {
+                                  quantity: newQty,
+                                  status: newQty >= 5 ? "Available" : "Low stock",
+                                }).catch(() => {});
+                              }}
+                              className="px-3 py-2 text-slate-700 hover:bg-surface-subtle font-bold"
+                            >
+                              +
+                            </button>
+                          </div>
                         </div>
-                      </td>
 
-                      {/* Price Input */}
-                      <td className="py-3 px-3">
-                        <div className="flex items-center gap-1">
-                          <span className="text-gray-400 font-bold">₹</span>
+                        <div>
+                          <label
+                            htmlFor={`mobile-price-${medicineId}`}
+                            className="text-[10px] font-bold uppercase text-slate-500 block mb-1"
+                          >
+                            Price (₹)
+                          </label>
                           <input
+                            id={`mobile-price-${medicineId}`}
                             type="number"
                             min="1"
-                            value={stock.price}
+                            step="any"
+                            value={priceDrafts[medicineId] ?? String(stock.price ?? 1)}
                             onChange={(e) => {
-                              const newPrice = Math.max(1, parseInt(e.target.value) || 1);
-                              updatePharmacyStock(pharmacy.id, medicineId, { price: newPrice });
+                              const val = e.target.value;
+                              setPriceDrafts((prev) => ({ ...prev, [medicineId]: val }));
                             }}
-                            className="w-16 px-2 py-1 bg-white border border-gray-300 rounded text-xs font-bold text-gray-900"
+                            onBlur={() => commitPriceDraft(medicineId, stock.price)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl font-bold text-navy-900 tabular-nums"
                           />
                         </div>
-                      </td>
-
-                      {/* Toggle Out of stock / Restock */}
-                      <td className="py-3 px-3 text-right">
-                        {stock.status === "Available" ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updatePharmacyStock(pharmacy.id, medicineId, {
-                                status: "Out of stock",
-                                quantity: 0
-                              })
-                            }
-                            className="px-2.5 py-1 text-rose-600 hover:bg-rose-50 border border-rose-200 rounded font-medium text-xs transition-colors"
-                          >
-                            Mark Out
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updatePharmacyStock(pharmacy.id, medicineId, {
-                                status: "Available",
-                                quantity: 20
-                              })
-                            }
-                            className="px-2.5 py-1 text-emerald-600 hover:bg-emerald-50 border border-emerald-200 rounded font-medium text-xs transition-colors"
-                          >
-                            Restock (20)
-                          </button>
-                        )}
-                      </td>
-                    </tr>
+                      </div>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
+              </div>
+            </>
+          )}
         </div>
       )}
 
       {/* TAB 2: Patient Pickups */}
       {activeTab === "patients" && (
-        <div className="space-y-6">
-          {/* Quick Code Scanner / Input */}
-          <div className="bg-white border border-gray-200 rounded-xl p-5 shadow-sm space-y-3">
-            <div className="flex items-center gap-2">
-              <QrCode size={20} className="text-teal-600" />
-              <div>
-                <h3 className="text-sm font-bold text-gray-900">Verify Patient Pickup Pass</h3>
-                <p className="text-xs text-gray-500">
-                  Enter pass code (e.g. RX-19782 or RX-84920) to dispense held medicine.
-                </p>
+        <div role="tabpanel" className="space-y-6">
+          <div className="med-card space-y-4">
+            <div className="flex items-start justify-between gap-3 flex-wrap">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-clinical-50 text-clinical-700 border border-clinical-100 flex items-center justify-center shrink-0">
+                  <QrCode size={20} aria-hidden="true" />
+                </div>
+                <div>
+                  <h2 className="text-base font-extrabold text-navy-900">
+                    Verify Patient QR Pass or Pickup Code
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Scan the patient&apos;s QR code or enter their pass code (e.g. RES-19782). Duplicate pickups are automatically blocked.
+                  </p>
+                </div>
               </div>
+
+              <button
+                type="button"
+                onClick={handleStartQrCamera}
+                className="btn-secondary btn-sm"
+              >
+                <Camera size={14} aria-hidden="true" />
+                <span>{scannerOpen ? "Close Camera" : "Scan QR Camera"}</span>
+              </button>
             </div>
 
-            <form onSubmit={handleVerifyCode} className="flex gap-2 max-w-md">
+            {scannerOpen && (
+              <div className="bg-navy-950 rounded-2xl p-3 max-w-md space-y-2">
+                <video
+                  ref={videoRef}
+                  muted
+                  playsInline
+                  className="w-full rounded-xl max-h-56 object-cover bg-black"
+                />
+                <p className="text-[11px] text-slate-300 text-center">
+                  Point camera at the patient&apos;s MedStash pickup QR pass...
+                </p>
+              </div>
+            )}
+
+            <form onSubmit={handleVerifyCode} className="flex flex-col sm:flex-row gap-2.5 max-w-xl">
+              <label htmlFor={verifyInputId} className="visually-hidden">
+                Reservation pass code or QR payload
+              </label>
               <input
+                id={verifyInputId}
                 type="text"
                 required
-                placeholder="Enter Pass Code (e.g. RX-19782)"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="Scan QR or enter Pass Code (e.g. RES-19782)"
                 value={verifyCodeInput}
                 onChange={(e) => setVerifyCodeInput(e.target.value)}
-                className="med-input py-2 text-xs font-mono uppercase"
+                className="med-input font-mono"
               />
-              <button type="submit" className="btn-primary text-xs shrink-0">
-                Verify Pass
+              <button type="submit" disabled={qrVerifying} className="btn-primary shrink-0">
+                {qrVerifying ? "Checking..." : "Verify Pass"}
               </button>
             </form>
 
-            {verifiedReservation && (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <div className="space-y-1">
-                  <span className="badge-available">
-                    <CheckCircle2 size={12} /> Valid Pass Match
-                  </span>
-                  <div className="text-sm font-bold text-gray-900">
-                    Patient: {verifiedReservation.patientName}
+            {qrVerifyError && (
+              <div
+                role="alert"
+                className="bg-rose-50 border border-rose-200 rounded-2xl p-3.5 text-xs text-rose-900 flex items-start gap-2.5"
+              >
+                <XCircle size={16} className="text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <span className="font-semibold">{qrVerifyError}</span>
+              </div>
+            )}
+
+            {qrVerifyResult?.reservation && (
+              <div
+                role="status"
+                className={`rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs ${
+                  qrVerifyResult.alreadyVerified
+                    ? "bg-amber-50 border-amber-300"
+                    : !qrVerifyResult.valid
+                    ? "bg-rose-50 border-rose-200"
+                    : qrVerifyResult.canDispense
+                    ? "bg-emerald-50 border-emerald-200"
+                    : "bg-teal-50 border-teal-200"
+                }`}
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <ReservationStatusBadge status={qrVerifyResult.reservation.status} />
+                    <span className="font-mono font-bold text-navy-900">
+                      {qrVerifyResult.reservation.code}
+                    </span>
+                    {qrVerifyResult.alreadyVerified && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-200/80 text-amber-950">
+                        <AlertTriangle size={11} aria-hidden="true" /> Duplicate Blocked
+                      </span>
+                    )}
                   </div>
-                  <div className="text-gray-600">
-                    Item: <strong>{verifiedReservation.quantity}x {verifiedReservation.medicineName}</strong>
+                  <p className="font-semibold text-navy-900">{qrVerifyResult.message}</p>
+                  <div className="text-slate-700">
+                    Patient: <strong>{qrVerifyResult.reservation.patientName}</strong> · Item:{" "}
+                    <strong>
+                      {qrVerifyResult.reservation.quantity}x{" "}
+                      {qrVerifyResult.reservation.medicineName}
+                    </strong>
                   </div>
-                  <div className="text-emerald-800 font-bold">
-                    Amount to Collect: ₹{verifiedReservation.totalPrice}
+                  <div className="text-navy-900 font-extrabold text-sm tabular-nums">
+                    Counter Amount: ₹{qrVerifyResult.reservation.totalPrice}
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    completeReservation(verifiedReservation.id);
-                    setVerifiedReservation(null);
-                    setVerifyCodeInput("");
-                  }}
-                  className="btn-primary text-xs"
-                >
-                  <PackageCheck size={14} /> Dispense & Complete
-                </button>
+                {qrVerifyResult.canDispense && (
+                  <button
+                    type="button"
+                    disabled={qrVerifying}
+                    onClick={() => runQrVerify(verifyCodeInput || qrVerifyResult.reservation!.code, true)}
+                    className="btn-primary shrink-0"
+                  >
+                    <PackageCheck size={15} aria-hidden="true" />
+                    <span>{qrVerifying ? "Dispensing..." : "Verify & Dispense"}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
 
-          {/* Active Holds List */}
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-bold text-gray-900">
-                Active Holds at {pharmacy.name} ({pendingReservations.length})
-              </h3>
-            </div>
+            <h2 className="text-base font-extrabold text-navy-900">
+              Active Holds at {pharmacy.name} ({pendingReservations.length})
+            </h2>
 
             {pendingReservations.length === 0 ? (
-              <div className="bg-white border border-gray-200 rounded-xl p-8 text-center text-xs text-gray-500">
-                No pending customer holds for this store.
-              </div>
+              <EmptyState
+                icon={<ShoppingBag size={24} aria-hidden="true" />}
+                title="No Pending Pickup Holds"
+                description="Active patient holds placed against your inventory will appear here."
+              />
             ) : (
               <div className="space-y-3">
                 {pendingReservations.map((res) => (
-                  <div
+                  <article
                     key={res.id}
-                    className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                    className="med-card flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs"
                   >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-teal-800 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono font-extrabold text-navy-900 bg-surface-canvas px-2.5 py-0.5 rounded-lg border border-slate-200 tabular-nums">
                           {res.code}
                         </span>
-                        <span className="font-bold text-gray-900 text-sm">
-                          {res.patientName}
-                        </span>
+                        <ReservationStatusBadge status={res.status} />
+                        <span className="font-bold text-navy-900 text-sm">{res.patientName}</span>
                         {res.patientPhone && (
-                          <a href={`tel:${res.patientPhone}`} className="text-gray-500 hover:text-teal-600 flex items-center gap-1">
-                            <Phone size={11} /> {res.patientPhone}
+                          <a
+                            href={`tel:${res.patientPhone}`}
+                            className="text-clinical-700 hover:underline inline-flex items-center gap-1 font-semibold"
+                          >
+                            <Phone size={12} aria-hidden="true" /> {res.patientPhone}
                           </a>
                         )}
                       </div>
 
-                      <div className="text-gray-600">
-                        Reserved: <strong>{res.quantity}x {res.medicineName}</strong> ({res.medicineStrength})
+                      <div className="text-slate-700">
+                        Reserved:{" "}
+                        <strong className="text-navy-900">
+                          {res.quantity}x {res.medicineName}
+                        </strong>
+                        {res.medicineStrength ? ` (${res.medicineStrength})` : ""}
                       </div>
-                      <div className="text-gray-400 text-[11px] flex items-center gap-1">
-                        <Clock size={11} /> Deadline: {res.pickupDeadline}
+                      <div className="text-slate-500 text-[11px] inline-flex items-center gap-1">
+                        <Clock size={12} aria-hidden="true" /> Deadline: {res.pickupDeadline}
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 pt-2 sm:pt-0">
+                    <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 pt-3 sm:pt-0">
                       <div className="text-left sm:text-right">
-                        <span className="text-[10px] text-gray-400 block uppercase">To Collect</span>
-                        <span className="text-base font-bold text-gray-900">₹{res.totalPrice}</span>
+                        <span className="text-[10px] text-slate-500 uppercase font-bold block">
+                          Collect
+                        </span>
+                        <span className="text-lg font-extrabold text-navy-900 tabular-nums">
+                          ₹{res.totalPrice}
+                        </span>
                       </div>
 
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => completeReservation(res.id)}
-                          className="btn-primary text-xs py-1.5"
+                          disabled={busyReservationId === res.id}
+                          onClick={async () => {
+                            if (busyReservationId) return;
+                            setBusyReservationId(res.id);
+                            try {
+                              await completeReservation(res.id);
+                            } catch {
+                              // Toast handled
+                            } finally {
+                              setBusyReservationId(null);
+                            }
+                          }}
+                          className="btn-primary btn-sm"
                         >
-                          <PackageCheck size={14} /> Dispense
+                          <PackageCheck size={14} aria-hidden="true" />
+                          <span>{busyReservationId === res.id ? "Dispensing..." : "Dispense"}</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => cancelReservation(res.id)}
-                          className="px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-lg"
+                          disabled={busyReservationId === res.id}
+                          onClick={async () => {
+                            if (busyReservationId) return;
+                            setBusyReservationId(res.id);
+                            try {
+                              await cancelReservation(res.id);
+                            } catch {
+                              // Toast handled
+                            } finally {
+                              setBusyReservationId(null);
+                            }
+                          }}
+                          className="btn-danger btn-sm"
                         >
-                          Cancel
+                          {busyReservationId === res.id ? "Cancelling..." : "Cancel"}
                         </button>
                       </div>
                     </div>
-                  </div>
+                  </article>
                 ))}
               </div>
             )}
           </div>
 
-          {/* Dispensed Pickups Log */}
           {completedReservations.length > 0 && (
-            <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-2 text-xs">
-              <span className="font-semibold text-gray-700 block">
+            <div className="med-card bg-surface-canvas/80 p-4 space-y-2.5 text-xs">
+              <h3 className="font-bold text-navy-900">
                 Recently Dispensed ({completedReservations.length})
-              </span>
-              <div className="divide-y divide-gray-200">
+              </h3>
+              <div className="divide-y divide-slate-200">
                 {completedReservations.map((c) => (
-                  <div key={c.id} className="py-1.5 flex justify-between items-center text-gray-600">
+                  <div
+                    key={c.id}
+                    className="py-2 flex justify-between items-center gap-2 text-slate-600"
+                  >
                     <span>
-                      Pass <strong>{c.code}</strong> — {c.quantity}x {c.medicineName} handed to <strong>{c.patientName}</strong>
+                      Pass <strong className="font-mono text-navy-900">{c.code}</strong> —{" "}
+                      {c.quantity}x {c.medicineName} handed to{" "}
+                      <strong className="text-navy-900">{c.patientName}</strong>
                     </span>
-                    <span className="text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded font-medium text-[11px]">
-                      Dispensed (₹{c.totalPrice})
+                    <span className="inline-flex items-center gap-1 text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full font-semibold text-[11px] tabular-nums">
+                      <CheckCircle2 size={11} aria-hidden="true" /> Dispensed (₹{c.totalPrice})
                     </span>
                   </div>
                 ))}
@@ -658,61 +1141,70 @@ export const PharmacyOwnerDashboard: React.FC = () => {
 
       {/* TAB 3: Walk-in Sale Form */}
       {activeTab === "walkin" && (
-        <div className="bg-white border border-gray-200 rounded-xl p-6 shadow-sm max-w-xl mx-auto space-y-4">
-          <div className="flex items-center gap-2 pb-3 border-b border-gray-100">
-            <User size={18} className="text-teal-600" />
+        <div role="tabpanel" className="med-section-panel max-w-xl mx-auto space-y-5">
+          <div className="flex items-center gap-3 pb-4 border-b border-slate-100">
+            <span className="w-10 h-10 rounded-xl bg-clinical-50 text-clinical-700 border border-clinical-100 flex items-center justify-center">
+              <User size={18} aria-hidden="true" />
+            </span>
             <div>
-              <h3 className="font-bold text-base text-gray-900">Record Walk-in Patient Sale</h3>
-              <p className="text-xs text-gray-500">
-                Record counter sales to walk-in patients to keep store stock accurate.
+              <h2 className="font-extrabold text-base text-navy-900">
+                Record Walk-in Counter Sale
+              </h2>
+              <p className="text-xs text-slate-600">
+                Log direct counter purchases and decrement store stock automatically.
               </p>
             </div>
           </div>
 
-          <form onSubmit={handleWalkinSubmit} className="space-y-4 text-xs">
+          <form onSubmit={handleWalkinSubmit} className="space-y-4">
             <div>
-              <label className="block font-medium text-gray-700 mb-1">
+              <label htmlFor="walkin-name" className="med-label">
                 Patient Name
               </label>
               <input
+                id="walkin-name"
                 type="text"
                 required
-                placeholder="e.g. Ramesh Verma"
+                autoComplete="name"
+                placeholder="Enter patient full name"
                 value={walkinName}
                 onChange={(e) => setWalkinName(e.target.value)}
-                className="med-input py-2 text-xs"
+                className="med-input"
               />
             </div>
 
             <div>
-              <label className="block font-medium text-gray-700 mb-1">
+              <label htmlFor="walkin-phone" className="med-label">
                 Patient Phone (Optional)
               </label>
               <input
+                id="walkin-phone"
                 type="tel"
+                autoComplete="tel"
                 placeholder="+91 98XXX XXXXX"
                 value={walkinPhone}
                 onChange={(e) => setWalkinPhone(e.target.value)}
-                className="med-input py-2 text-xs"
+                className="med-input"
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-medium text-gray-700 mb-1">
+                <label htmlFor="walkin-medicine" className="med-label">
                   Medicine to Dispense
                 </label>
                 <select
-                  value={walkinMedId}
+                  id="walkin-medicine"
+                  value={walkinMedId || stockedMedicines[0]?.id || ""}
                   onChange={(e) => setWalkinMedId(e.target.value)}
-                  className="med-select py-2 text-xs"
+                  className="med-select"
                 >
-                  {medicines.map((m) => {
+                  {stockedMedicines.map((m) => {
                     const price = pharmacy.inventory[m.id]?.price || m.basePrice;
                     const qty = pharmacy.inventory[m.id]?.quantity || 0;
                     return (
-                      <option key={m.id} value={m.id}>
-                        {m.name} — ₹{price} ({qty} in stock)
+                      <option key={m.id} value={m.id} disabled={qty === 0}>
+                        {m.name} — ₹{price} ({qty} left)
                       </option>
                     );
                   })}
@@ -720,217 +1212,372 @@ export const PharmacyOwnerDashboard: React.FC = () => {
               </div>
 
               <div>
-                <label className="block font-medium text-gray-700 mb-1">
+                <label htmlFor="walkin-qty" className="med-label">
                   Quantity
                 </label>
                 <input
+                  id="walkin-qty"
                   type="number"
                   min="1"
                   max="10"
                   value={walkinQty}
-                  onChange={(e) => setWalkinQty(parseInt(e.target.value) || 1)}
-                  className="med-input py-2 text-xs"
+                  onChange={(e) => setWalkinQty(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                  className="med-input tabular-nums"
                 />
               </div>
             </div>
 
-            <button type="submit" className="btn-primary w-full py-2.5 text-xs font-semibold">
-              <PackageCheck size={14} /> Record & Dispense Immediately
+            <button
+              type="submit"
+              disabled={walkinSubmitting || stockedMedicines.length === 0}
+              className="btn-primary w-full"
+            >
+              <PackageCheck size={15} aria-hidden="true" />
+              <span>
+                {walkinSubmitting ? "Recording..." : "Record & Dispense Immediately"}
+              </span>
             </button>
           </form>
         </div>
       )}
 
-      {/* Add Medicine to Store Catalog Modal */}
-      {isAddModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onClick={() => setIsAddModalOpen(false)}
-        >
-          <div
-            className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl relative border border-gray-100 space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              onClick={() => setIsAddModalOpen(false)}
-              className="absolute top-4 right-4 p-1.5 text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100"
-            >
-              <X size={18} />
-            </button>
-
-            <div>
-              <h2 className="text-lg font-bold text-gray-900">Add Medicine to Store</h2>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Add an item to {pharmacy.name}'s active catalog.
-              </p>
-            </div>
-
-            {/* Mode Switcher */}
-            <div className="flex rounded-lg bg-gray-100 p-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setModalMode("directory")}
-                className={`flex-1 py-1.5 font-medium rounded-md transition-colors ${
-                  modalMode === "directory" ? "bg-white text-teal-700 shadow-sm font-semibold" : "text-gray-600 hover:text-gray-900"
-                }`}
-              >
-                Choose from Directory
-              </button>
-              <button
-                type="button"
-                onClick={() => setModalMode("new")}
-                className={`flex-1 py-1.5 font-medium rounded-md transition-colors ${
-                  modalMode === "new" ? "bg-white text-teal-700 shadow-sm font-semibold" : "text-gray-600 hover:text-gray-900"
-                }`}
-              >
-                + Create Brand New
-              </button>
-            </div>
-
-            <form onSubmit={handleAddMedicineSubmit} className="space-y-4 text-xs">
-              {modalMode === "directory" ? (
-                <div>
-                  <label className="block font-medium text-gray-700 mb-1">
-                    Select Medicine from Directory
-                  </label>
-                  <select
-                    required={modalMode === "directory"}
-                    value={selectedMedToAdd}
-                    onChange={(e) => {
-                      setSelectedMedToAdd(e.target.value);
-                      const found = medicines.find((m) => m.id === e.target.value);
-                      if (found) setAddPrice(found.basePrice);
-                    }}
-                    className="med-select py-2 text-xs"
-                  >
-                    <option value="">-- Choose a medicine --</option>
-                    {medicines.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name} ({m.generic}, {m.strength})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <div>
-                    <label className="block font-medium text-gray-700 mb-1">Medicine Brand Name</label>
-                    <input
-                      type="text"
-                      required={modalMode === "new"}
-                      placeholder="e.g. Paracetamol 500, Shelcal 500"
-                      value={customMedName}
-                      onChange={(e) => setCustomMedName(e.target.value)}
-                      className="med-input py-2 text-xs"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-medium text-gray-700 mb-1">Generic / Salt Formula</label>
-                    <input
-                      type="text"
-                      required={modalMode === "new"}
-                      placeholder="e.g. Calcium Carbonate with Vitamin D3"
-                      value={customMedGeneric}
-                      onChange={(e) => setCustomMedGeneric(e.target.value)}
-                      className="med-input py-2 text-xs"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block font-medium text-gray-700 mb-1">Strength</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. 500 mg, 10 ml"
-                        value={customMedStrength}
-                        onChange={(e) => setCustomMedStrength(e.target.value)}
-                        className="med-input py-2 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-medium text-gray-700 mb-1">Category</label>
-                      <select
-                        value={customMedCategory}
-                        onChange={(e) => setCustomMedCategory(e.target.value as any)}
-                        className="med-select py-2 text-xs"
-                      >
-                        <option value="Pain relief">Pain relief</option>
-                        <option value="Antibiotic">Antibiotic</option>
-                        <option value="Allergy">Allergy</option>
-                        <option value="Cold & flu">Cold & flu</option>
-                        <option value="Digestive">Digestive</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <label className="flex items-center gap-2 text-xs text-gray-700 cursor-pointer pt-1">
-                    <input
-                      type="checkbox"
-                      checked={customMedRx}
-                      onChange={(e) => setCustomMedRx(e.target.checked)}
-                      className="rounded text-teal-600 focus:ring-teal-500"
-                    />
-                    Requires Doctor's Prescription (Rx)
-                  </label>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-medium text-gray-700 mb-1">
-                    Initial Quantity
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    value={addQuantity}
-                    onChange={(e) => setAddQuantity(parseInt(e.target.value) || 1)}
-                    className="med-input py-2 text-xs"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-medium text-gray-700 mb-1">
-                    Counter Price (₹)
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    value={addPrice}
-                    onChange={(e) => setAddPrice(parseInt(e.target.value) || 1)}
-                    className="med-input py-2 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-medium text-gray-700 mb-1">
-                  Availability Status
+      {/* TAB 4: Inventory Audit History */}
+      {activeTab === "audit" && (
+        <div role="tabpanel" className="space-y-4">
+          <div className="med-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <label htmlFor="audit-med-filter" className="font-semibold text-navy-900">
+                  Medicine:
                 </label>
                 <select
-                  value={addStatus}
-                  onChange={(e) => setAddStatus(e.target.value as any)}
-                  className="med-select py-2 text-xs"
+                  id="audit-med-filter"
+                  value={auditMedicineFilter}
+                  onChange={(e) => setAuditMedicineFilter(e.target.value)}
+                  className="px-2.5 py-1.5 bg-surface-canvas border border-slate-300 rounded-xl text-xs font-semibold text-navy-900"
                 >
-                  <option value="Available">Available (In Stock)</option>
-                  <option value="Low stock">Low stock (&lt;5 units)</option>
+                  <option value="">All Medications</option>
+                  {stockedMedicines.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 
-              <button
-                type="submit"
-                disabled={modalMode === "directory" ? !selectedMedToAdd : !customMedName.trim()}
-                className="btn-primary w-full py-2.5 text-xs font-semibold disabled:opacity-50"
-              >
-                {modalMode === "directory" ? "Add to Store Inventory" : "Create & Add to Store"}
-              </button>
-            </form>
+              <div className="flex items-center gap-2">
+                <label htmlFor="audit-src-filter" className="font-semibold text-navy-900">
+                  Source:
+                </label>
+                <select
+                  id="audit-src-filter"
+                  value={auditSourceFilter}
+                  onChange={(e) => setAuditSourceFilter(e.target.value)}
+                  className="px-2.5 py-1.5 bg-surface-canvas border border-slate-300 rounded-xl text-xs font-semibold text-navy-900"
+                >
+                  <option value="">All Sources</option>
+                  <option value="owner_manual_update">Owner Counter Update</option>
+                  <option value="reservation_hold">Reservation Hold</option>
+                  <option value="reservation_cancel_restore">Cancelled Hold Restored</option>
+                  <option value="walkin_sale">Walk-in Sale</option>
+                </select>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => fetchAuditLogs()}
+              disabled={loadingAudit}
+              className="btn-outline btn-sm self-start sm:self-auto"
+            >
+              <RefreshCw
+                size={13}
+                aria-hidden="true"
+                className={loadingAudit ? "animate-spin" : ""}
+              />
+              <span>{loadingAudit ? "Refreshing..." : "Refresh Logs"}</span>
+            </button>
           </div>
+
+          {loadingAudit && auditLogs.length === 0 ? (
+            <CardSkeletonGrid count={3} columns="grid-cols-1" />
+          ) : auditError ? (
+            <ErrorState
+              title="Unable to Load Audit History"
+              message={auditError}
+              onRetry={() => fetchAuditLogs()}
+            />
+          ) : auditLogs.length === 0 ? (
+            <EmptyState
+              icon={<History size={24} aria-hidden="true" />}
+              title="No Stock Changes Recorded Yet"
+              description="Every manual stock adjustment, walk-in sale, hold deduction, and cancellation restoration will be logged here."
+            />
+          ) : (
+            <div className="med-card p-0 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <caption className="visually-hidden">
+                    Chronological inventory audit history for {pharmacy.name}
+                  </caption>
+                  <thead className="bg-surface-canvas border-b border-slate-200 text-slate-500 uppercase font-bold text-[10px] tracking-wider">
+                    <tr>
+                      <th scope="col" className="py-3 px-4">Timestamp</th>
+                      <th scope="col" className="py-3 px-3">Medication</th>
+                      <th scope="col" className="py-3 px-3">Actor &amp; Source</th>
+                      <th scope="col" className="py-3 px-3">Quantity Delta</th>
+                      <th scope="col" className="py-3 px-3">Price Delta</th>
+                      <th scope="col" className="py-3 px-4">Status &amp; Note</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                    {auditLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-surface-canvas/60">
+                        <td className="py-3 px-4 whitespace-nowrap text-[11px] text-slate-600 tabular-nums">
+                          {new Date(log.createdAt).toLocaleString()}
+                        </td>
+                        <th scope="row" className="py-3 px-3 font-bold text-navy-900">
+                          {log.medicineName}
+                        </th>
+                        <td className="py-3 px-3 space-y-1">
+                          <span className="font-semibold text-navy-900 block">
+                            {log.changedByName}{" "}
+                            <span className="text-[10px] text-slate-500 font-normal">
+                              ({log.changedByRole})
+                            </span>
+                          </span>
+                          <Badge tone="blue">{log.updateSourceLabel}</Badge>
+                        </td>
+                        <td className="py-3 px-3 font-bold tabular-nums">
+                          {log.oldQuantity ?? "—"} &rarr;{" "}
+                          <span className="text-navy-900">{log.newQuantity ?? "—"}</span>
+                        </td>
+                        <td className="py-3 px-3 font-bold tabular-nums">
+                          {log.oldPrice != null ? `₹${log.oldPrice}` : "—"} &rarr;{" "}
+                          <span className="text-navy-900">
+                            {log.newPrice != null ? `₹${log.newPrice}` : "—"}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          <span className="font-semibold text-navy-900 block">
+                            {log.oldStatus || "New"} &rarr; {log.newStatus}
+                          </span>
+                          {log.note && (
+                            <span className="text-[11px] text-slate-500 block">{log.note}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
+
+      {/* Add Medicine Native Dialog */}
+      <DialogModal
+        open={isAddModalOpen}
+        onClose={() => setIsAddModalOpen(false)}
+        titleId={addModalTitleId}
+        maxWidthClass="max-w-md"
+        closeLabel="Close add medicine modal"
+      >
+        <div className="space-y-4">
+          <div className="pr-8">
+            <h1 id={addModalTitleId} className="text-lg font-extrabold text-navy-900">
+              Add Medicine to Store
+            </h1>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Publish catalog stock and counter pricing for {pharmacy.name}.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 rounded-xl bg-surface-canvas border border-slate-200 p-1 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setModalMode("directory")}
+              className={`py-2 rounded-lg transition-colors ${
+                modalMode === "directory"
+                  ? "bg-navy-900 text-white shadow-xs"
+                  : "text-slate-600 hover:text-navy-900"
+              }`}
+            >
+              From Directory
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalMode("new")}
+              className={`py-2 rounded-lg transition-colors ${
+                modalMode === "new"
+                  ? "bg-navy-900 text-white shadow-xs"
+                  : "text-slate-600 hover:text-navy-900"
+              }`}
+            >
+              + Create New
+            </button>
+          </div>
+
+          <form onSubmit={handleAddMedicineSubmit} className="space-y-4">
+            {modalMode === "directory" ? (
+              <div>
+                <label htmlFor="select-directory-med" className="med-label">
+                  Select Medicine from Catalog
+                </label>
+                <select
+                  id="select-directory-med"
+                  required={modalMode === "directory"}
+                  value={selectedMedToAdd}
+                  onChange={(e) => {
+                    setSelectedMedToAdd(e.target.value);
+                    const found = medicines.find((m) => m.id === e.target.value);
+                    if (found) setAddPrice(found.basePrice);
+                  }}
+                  className="med-select"
+                >
+                  <option value="">-- Choose a medicine --</option>
+                  {medicines.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.generic}, {m.strength})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <label htmlFor="custom-med-name" className="med-label">
+                    Medicine Brand Name
+                  </label>
+                  <input
+                    id="custom-med-name"
+                    type="text"
+                    required={modalMode === "new"}
+                    placeholder="e.g. Paracetamol 500"
+                    value={customMedName}
+                    onChange={(e) => setCustomMedName(e.target.value)}
+                    className="med-input"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="custom-med-generic" className="med-label">
+                    Generic / Salt Formula
+                  </label>
+                  <input
+                    id="custom-med-generic"
+                    type="text"
+                    required={modalMode === "new"}
+                    placeholder="e.g. Paracetamol IP"
+                    value={customMedGeneric}
+                    onChange={(e) => setCustomMedGeneric(e.target.value)}
+                    className="med-input"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="custom-med-strength" className="med-label">
+                      Strength
+                    </label>
+                    <input
+                      id="custom-med-strength"
+                      type="text"
+                      value={customMedStrength}
+                      onChange={(e) => setCustomMedStrength(e.target.value)}
+                      className="med-input"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="custom-med-category" className="med-label">
+                      Category
+                    </label>
+                    <select
+                      id="custom-med-category"
+                      value={customMedCategory}
+                      onChange={(e) => setCustomMedCategory(e.target.value as any)}
+                      className="med-select"
+                    >
+                      <option value="Pain relief">Pain relief</option>
+                      <option value="Antibiotic">Antibiotic</option>
+                      <option value="Allergy">Allergy</option>
+                      <option value="Cold & flu">Cold &amp; flu</option>
+                      <option value="Digestive">Digestive</option>
+                    </select>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-1 font-medium">
+                  <input
+                    type="checkbox"
+                    checked={customMedRx}
+                    onChange={(e) => setCustomMedRx(e.target.checked)}
+                    className="w-4 h-4 rounded accent-clinical-700"
+                  />
+                  <span>Requires Doctor&apos;s Prescription (Rx)</span>
+                </label>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="add-qty" className="med-label">
+                  Initial Quantity
+                </label>
+                <input
+                  id="add-qty"
+                  type="number"
+                  min="1"
+                  required
+                  value={addQuantity}
+                  onChange={(e) => setAddQuantity(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                  className="med-input tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="add-price" className="med-label">
+                  Counter Price (₹)
+                </label>
+                <input
+                  id="add-price"
+                  type="number"
+                  min="1"
+                  step="any"
+                  required
+                  value={addPrice}
+                  onChange={(e) => setAddPrice(Math.max(1, parseFloat(e.target.value) || 1))}
+                  className="med-input tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="add-status" className="med-label">
+                Availability Status
+              </label>
+              <select
+                id="add-status"
+                value={addStatus}
+                onChange={(e) => setAddStatus(e.target.value as "Available" | "Low stock")}
+                className="med-select"
+              >
+                <option value="Available">Available (In Stock)</option>
+                <option value="Low stock">Low stock (&lt;5 units)</option>
+              </select>
+            </div>
+
+            <button
+              type="submit"
+              disabled={modalMode === "directory" ? !selectedMedToAdd : !customMedName.trim()}
+              className="btn-primary w-full"
+            >
+              {modalMode === "directory" ? "Add to Store Inventory" : "Create & Add to Store"}
+            </button>
+          </form>
+        </div>
+      </DialogModal>
     </main>
   );
 };

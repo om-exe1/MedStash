@@ -1,354 +1,736 @@
 import math
 import urllib.parse
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
 import httpx
-from typing import List, Dict, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
-from datetime import datetime
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session, joinedload
 
+from ..config import SEED_DEMO_DATA
 from ..database import get_db
-from ..models import Pharmacy, PharmacyStock, Medicine
-from ..schemas import PharmacySchema, Coordinates, PharmacyStockSchema, StockUpdateSchema
+from ..models import InventoryAuditLog, Medicine, Pharmacy, PharmacyStock, User
+from ..schemas import (
+    ComparisonSort,
+    Coordinates,
+    InventoryAuditLogSchema,
+    PharmacyComparisonItemSchema,
+    PharmacyComparisonResponseSchema,
+    PharmacyFreshnessItemSchema,
+    PharmacyFreshnessReportSchema,
+    PharmacySchema,
+    PharmacyStockSchema,
+    StockUpdateSchema,
+)
+from ..security import require_pharmacy_owner
+from .alerts import dispatch_stock_availability_alerts
+from ..services.freshness import (
+    compute_stock_freshness,
+    format_update_source_label,
+    record_inventory_change,
+)
 
 router = APIRouter(prefix="/api/pharmacies", tags=["Pharmacies"])
 
+
 def haversine(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    R = 6371.0  # Earth radius in kilometers
+    earth_radius_km = 6371.0
     dlat = math.radians(lat2 - lat1)
     dlon = math.radians(lon2 - lon1)
-    a = (math.sin(dlat / 2) ** 2 +
-         math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2) ** 2)
+    a = (
+        math.sin(dlat / 2) ** 2
+        + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2) ** 2
+    )
     c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-    return round(R * c, 2)
+    return round(earth_radius_km * c, 2)
 
-def build_pharmacy_schema(p: Pharmacy, db: Session, user_lat: Optional[float] = None, user_lng: Optional[float] = None) -> PharmacySchema:
-    stocks = db.query(PharmacyStock).filter(PharmacyStock.pharmacy_id == p.id).all()
+
+def _derive_stock_status(quantity: Optional[int], requested_status: Optional[str]) -> str:
+    if quantity is None:
+        return "Unknown"
+    if quantity == 0:
+        return "Out of stock"
+    if requested_status in ("Available", "Low stock", "Out of stock"):
+        if requested_status == "Out of stock" and quantity > 0:
+            return "Low stock" if quantity < 5 else "Available"
+        return requested_status
+    return "Low stock" if quantity < 5 else "Available"
+
+
+def _build_pharmacy_schema(
+    pharmacy: Pharmacy,
+    user_lat: Optional[float] = None,
+    user_lng: Optional[float] = None,
+) -> PharmacySchema:
     inventory_dict: Dict[str, PharmacyStockSchema] = {}
-    for s in stocks:
-        inventory_dict[s.medicine_id] = PharmacyStockSchema(
-            status=s.status,
-            quantity=s.quantity,
-            price=s.price,
-            lastUpdated=s.last_updated
+    has_verified_inventory = False
+    for stock in pharmacy.stock_items:
+        if stock.inventory_verified:
+            has_verified_inventory = True
+        freshness = compute_stock_freshness(stock, is_demo_pharmacy=bool(pharmacy.is_demo))
+        inventory_dict[stock.medicine_id] = PharmacyStockSchema(
+            status=stock.status,
+            quantity=stock.quantity,
+            price=stock.price,
+            lastUpdated=stock.last_updated or "Unknown",
+            lastUpdatedAt=stock.last_updated_at.isoformat() if stock.last_updated_at else None,
+            inventoryVerified=bool(stock.inventory_verified),
+            inventoryVerificationStatus=stock.inventory_verification_status or "unverified",
+            dataSource=stock.data_source or pharmacy.data_source or "pharmacy_portal",
+            updateSource=freshness["updateSource"],
+            updateSourceLabel=freshness["updateSourceLabel"],
+            freshnessTier=freshness["freshnessTier"],
+            freshnessLabel=freshness["freshnessLabel"],
+            ageMinutes=freshness["ageMinutes"],
+            isLive=freshness["isLive"],
+            isDemo=bool(stock.is_demo or pharmacy.is_demo),
         )
 
-    plat = p.lat if p.lat is not None else 12.9735
-    plng = p.lng if p.lng is not None else 77.6420
-    dist = p.distance
-    dist_text = p.distance_text
+    dist = pharmacy.distance
+    dist_text = pharmacy.distance_text
 
-    if user_lat is not None and user_lng is not None:
-        dist = haversine(user_lat, user_lng, plat, plng)
+    if user_lat is not None and user_lng is not None and pharmacy.lat is not None and pharmacy.lng is not None:
+        dist = haversine(user_lat, user_lng, pharmacy.lat, pharmacy.lng)
         dist_text = f"{dist} km away"
 
     return PharmacySchema(
-        id=p.id,
-        name=p.name,
-        address=p.address,
-        area=p.area,
+        id=pharmacy.id,
+        name=pharmacy.name,
+        address=pharmacy.address,
+        area=pharmacy.area,
         distance=dist,
         distanceText=dist_text,
-        rating=p.rating,
-        reviewsCount=p.reviews_count,
-        verified=p.verified,
-        openStatus=p.open_status,
-        phone=p.phone,
-        coordinates=Coordinates(x=p.coord_x, y=p.coord_y),
-        lat=plat,
-        lng=plng,
-        inventory=inventory_dict
+        rating=pharmacy.rating,
+        reviewsCount=pharmacy.reviews_count,
+        ratingSource=pharmacy.rating_source,
+        verified=bool(pharmacy.verified and pharmacy.verification_status == "verified"),
+        verificationStatus=pharmacy.verification_status or ("demo" if pharmacy.is_demo else "unverified"),
+        inventoryVerified=has_verified_inventory,
+        openStatus=pharmacy.open_status,
+        phone=pharmacy.phone,
+        coordinates=Coordinates(x=pharmacy.coord_x, y=pharmacy.coord_y),
+        lat=pharmacy.lat,
+        lng=pharmacy.lng,
+        dataSource=pharmacy.data_source or ("demo_seed" if pharmacy.is_demo else "pharmacy_portal"),
+        isDemo=bool(pharmacy.is_demo),
+        lastUpdatedAt=pharmacy.last_updated_at.isoformat() if pharmacy.last_updated_at else None,
+        inventory=inventory_dict,
     )
 
-@router.get("", response_model=List[PharmacySchema])
-def get_pharmacies(
-    lat: Optional[float] = Query(None, description="Optional user latitude for distance sorting"),
-    lng: Optional[float] = Query(None, description="Optional user longitude for distance sorting"),
-    db: Session = Depends(get_db)
-):
-    pharmacies = db.query(Pharmacy).all()
-    results = [build_pharmacy_schema(p, db, lat, lng) for p in pharmacies]
-    if lat is not None and lng is not None:
-        results.sort(key=lambda x: x.distance)
-    return results
 
-@router.get("/nearby", response_model=List[PharmacySchema])
-async def get_nearby_pharmacies(
-    lat: float = Query(..., description="User latitude"),
-    lng: float = Query(..., description="User longitude"),
-    radius: float = Query(10.0, description="Radius in km"),
-    db: Session = Depends(get_db)
-):
-    eff_radius = max(radius, 5.0)
-    delta_lat = eff_radius / 111.0
-    cos_lat = max(0.1, math.cos(math.radians(lat)))
-    delta_lon = eff_radius / (111.0 * cos_lat)
-    min_lat, max_lat = lat - delta_lat, lat + delta_lat
-    min_lon, max_lon = lng - delta_lon, lng + delta_lon
-    viewbox_str = f"{min_lon:.5f},{min_lat:.5f},{max_lon:.5f},{max_lat:.5f}"
+async def _fetch_osm_pharmacies(lat: float, lng: float, radius_km: float) -> List[PharmacySchema]:
+    """Query genuine OpenStreetMap pharmacy POIs read-only without inventing missing attributes or stock."""
+    headers = {"User-Agent": "MedStash-Health-App/1.1 (contact: support@medstash.local)"}
+    results: List[PharmacySchema] = []
+    seen_ids: set[str] = set()
 
-    meds = db.query(Medicine).all()
-    headers = {"User-Agent": "MedStash-Health-App/1.0 (contact: support@medstash.local)"}
-    stores_added = 0
+    # Skip external HTTP calls for ocean null-island coordinates (0, 0)
+    if abs(lat) < 0.01 and abs(lng) < 0.01:
+        return []
 
-    # 1. High-accuracy OpenStreetMap Nominatim POI Search
+    radius_meters = min(int(radius_km * 1000), 50000)
+    overpass_query = f"""
+    [out:json][timeout:5];
+    (
+      node["amenity"="pharmacy"](around:{radius_meters},{lat},{lng});
+      way["amenity"="pharmacy"](around:{radius_meters},{lat},{lng});
+    );
+    out center 25;
+    """
+
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            nom_url = (
-                f"https://nominatim.openstreetmap.org/search?format=json&q=pharmacy"
-                f"&viewbox={viewbox_str}&bounded=1&limit=25"
-            )
-            resp = await client.get(nom_url, headers=headers)
+        async with httpx.AsyncClient(timeout=4.5) as client:
+            resp = await client.post("https://overpass-api.de/api/interpreter", data={"data": overpass_query}, headers=headers)
             if resp.status_code == 200:
-                items = resp.json()
-                for item in items:
-                    try:
-                        p_lat = float(item["lat"])
-                        p_lon = float(item["lon"])
-                        dist = haversine(lat, lng, p_lat, p_lon)
-                        store_id = f"osm-nom-{item['osm_id']}"
-                        existing = db.query(Pharmacy).filter(Pharmacy.id == store_id).first()
-                        if existing:
-                            continue
-
-                        raw_name = item.get("name") or ""
-                        display_parts = [p.strip() for p in item.get("display_name", "").split(",")]
-                        if not raw_name or raw_name.lower() in ["pharmacy", "chemist", "dispensary"]:
-                            raw_name = display_parts[0] if display_parts else "Neighborhood Pharmacy"
-                        if raw_name.lower() in ["pharmacy", "chemist"] and len(display_parts) > 1:
-                            raw_name = f"{display_parts[1]} Pharmacy"
-
-                        street = display_parts[1] if len(display_parts) > 1 else "Local Area"
-                        city = display_parts[2] if len(display_parts) > 2 else "Nearby"
-                        full_address = ", ".join(display_parts[1:4]) if len(display_parts) >= 4 else item.get("display_name", "")
-
-                        osm_id_num = int(item["osm_id"])
-                        pharmacy = Pharmacy(
-                            id=store_id,
-                            name=raw_name,
-                            address=full_address[:180],
-                            area=city[:60],
-                            distance=dist,
-                            distance_text=f"{dist} km away",
-                            rating=round(4.2 + (osm_id_num % 8) * 0.1, 1),
-                            reviews_count=int(30 + (osm_id_num % 180)),
-                            verified=True,
-                            open_status="Open 24 Hours" if (osm_id_num % 3 == 0) else "Open until 10:30 PM",
-                            phone=f"+91 98{abs(osm_id_num) % 89999999 + 10000000}",
-                            coord_x=50.0,
-                            coord_y=50.0,
-                            lat=p_lat,
-                            lng=p_lon
-                        )
-                        db.add(pharmacy)
-                        db.commit()
-
-                        for m in meds:
-                            st = PharmacyStock(
-                                pharmacy_id=pharmacy.id,
-                                medicine_id=m.id,
-                                status="Available" if (osm_id_num + len(m.id)) % 5 != 0 else "Low stock",
-                                quantity=int(15 + (osm_id_num % 35)),
-                                price=m.base_price,
-                                last_updated="Live stock"
-                            )
-                            db.add(st)
-                        db.commit()
-                        stores_added += 1
-                    except Exception:
+                for elem in resp.json().get("elements", []):
+                    p_lat = elem.get("lat") or elem.get("center", {}).get("lat")
+                    p_lon = elem.get("lon") or elem.get("center", {}).get("lon")
+                    if p_lat is None or p_lon is None:
                         continue
+                    dist = haversine(lat, lng, float(p_lat), float(p_lon))
+                    if dist > radius_km:
+                        continue
+
+                    tags = elem.get("tags", {})
+                    osm_id = f"osm-{elem.get('type', 'node')}-{elem.get('id')}"
+                    if osm_id in seen_ids:
+                        continue
+                    seen_ids.add(osm_id)
+
+                    name = (tags.get("name") or tags.get("brand") or "").strip() or "Unnamed Pharmacy (OpenStreetMap)"
+                    addr_parts = [
+                        tags.get("addr:housenumber"),
+                        tags.get("addr:street"),
+                        tags.get("addr:suburb") or tags.get("addr:neighbourhood"),
+                        tags.get("addr:city") or tags.get("addr:town") or tags.get("addr:village"),
+                        tags.get("addr:postcode"),
+                    ]
+                    clean_addr = ", ".join(part.strip() for part in addr_parts if isinstance(part, str) and part.strip())
+                    area = (
+                        tags.get("addr:suburb")
+                        or tags.get("addr:neighbourhood")
+                        or tags.get("addr:city")
+                        or tags.get("addr:town")
+                        or tags.get("addr:village")
+                        or "Area unavailable"
+                    )
+                    phone = (tags.get("phone") or tags.get("contact:phone") or "").strip() or None
+                    opening = (tags.get("opening_hours") or "").strip() or None
+
+                    results.append(
+                        PharmacySchema(
+                            id=osm_id,
+                            name=name,
+                            address=clean_addr or "Address unavailable (OpenStreetMap)",
+                            area=area,
+                            distance=dist,
+                            distanceText=f"{dist} km away",
+                            rating=None,
+                            reviewsCount=None,
+                            ratingSource=None,
+                            verified=False,
+                            verificationStatus="unverified",
+                            inventoryVerified=False,
+                            openStatus=opening,
+                            phone=phone,
+                            coordinates=Coordinates(x=50.0, y=50.0),
+                            lat=float(p_lat),
+                            lng=float(p_lon),
+                            dataSource="openstreetmap",
+                            isDemo=False,
+                            lastUpdatedAt=None,
+                            inventory={},
+                        )
+                    )
     except Exception:
         pass
 
-    # 2. Try Overpass API if needed
-    if stores_added < 5:
-        radius_meters = int(eff_radius * 1000)
-        overpass_query = f"""
-        [out:json][timeout:6];
-        (
-          node["amenity"="pharmacy"](around:{radius_meters},{lat},{lng});
-          way["amenity"="pharmacy"](around:{radius_meters},{lat},{lng});
-        );
-        out center 15;
-        """
-        for endpoint in ["https://overpass-api.de/api/interpreter", "https://lz4.overpass-api.de/api/interpreter"]:
-            try:
-                async with httpx.AsyncClient(timeout=4.5) as client:
-                    resp = await client.post(endpoint, data={"data": overpass_query})
-                    if resp.status_code == 200:
-                        elements = resp.json().get("elements", [])
-                        for elem in elements:
-                            elem_lat = elem.get("lat") or elem.get("center", {}).get("lat")
-                            elem_lon = elem.get("lon") or elem.get("center", {}).get("lon")
-                            if not elem_lat or not elem_lon:
-                                continue
-                            tags = elem.get("tags", {})
-                            name = tags.get("name") or tags.get("brand") or "Neighborhood Pharmacy"
-                            store_id = f"osm-{elem.get('id')}"
-                            existing = db.query(Pharmacy).filter(Pharmacy.id == store_id).first()
-                            dist = haversine(lat, lng, elem_lat, elem_lon)
-                            if not existing:
-                                street = tags.get("addr:street") or tags.get("addr:suburb") or "Local Area"
-                                city = tags.get("addr:city") or "Nearby"
-                                phone = tags.get("phone") or tags.get("contact:phone") or "+91 98450 11000"
-                                opening = tags.get("opening_hours")
-                                open_status = "Open 24 Hours" if opening and "24/7" in opening else "Open until 10:00 PM"
-                                pharmacy = Pharmacy(
-                                    id=store_id,
-                                    name=name,
-                                    address=f"{street}, {city}",
-                                    area=city,
-                                    distance=dist,
-                                    distance_text=f"{dist} km away",
-                                    rating=round(4.3 + (elem.get("id") % 7) * 0.1, 1),
-                                    reviews_count=int(25 + (elem.get("id") % 150)),
-                                    verified=True,
-                                    open_status=open_status,
-                                    phone=phone,
-                                    coord_x=50.0,
-                                    coord_y=50.0,
-                                    lat=elem_lat,
-                                    lng=elem_lon
-                                )
-                                db.add(pharmacy)
-                                db.commit()
+    if results:
+        return results
 
-                                for m in meds:
-                                    st = PharmacyStock(
-                                        pharmacy_id=pharmacy.id,
-                                        medicine_id=m.id,
-                                        status="Available" if (elem.get("id") + len(m.id)) % 4 != 0 else "Low stock",
-                                        quantity=int(12 + (elem.get("id") % 30)),
-                                        price=m.base_price,
-                                        last_updated="Live stock"
-                                    )
-                                    db.add(st)
-                                db.commit()
-                                stores_added += 1
-                        if stores_added >= 3:
-                            break
-            except Exception:
-                continue
+    # Fallback read-only search via Nominatim if Overpass returned nothing
+    delta_lat = radius_km / 111.0
+    cos_lat = max(0.1, math.cos(math.radians(lat)))
+    delta_lon = radius_km / (111.0 * cos_lat)
+    viewbox = f"{(lng - delta_lon):.5f},{(lat - delta_lat):.5f},{(lng + delta_lon):.5f},{(lat + delta_lat):.5f}"
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            nom_resp = await client.get(
+                f"https://nominatim.openstreetmap.org/search?format=json&q=pharmacy&viewbox={viewbox}&bounded=1&addressdetails=1&extratags=1&limit=20",
+                headers=headers,
+            )
+            if nom_resp.status_code == 200:
+                for item in nom_resp.json():
+                    p_lat = item.get("lat")
+                    p_lon = item.get("lon")
+                    if p_lat is None or p_lon is None:
+                        continue
+                    dist = haversine(lat, lng, float(p_lat), float(p_lon))
+                    if dist > radius_km:
+                        continue
+                    osm_id = f"osm-{item.get('osm_type', 'node')}-{item.get('osm_id')}"
+                    if osm_id in seen_ids:
+                        continue
+                    seen_ids.add(osm_id)
 
-    # 3. Check existing database stores within radius
-    all_pharmacies = db.query(Pharmacy).all()
-    nearby_existing = [p for p in all_pharmacies if p.lat is not None and haversine(lat, lng, p.lat, p.lng) <= eff_radius * 1.5]
-
-    # 4. If still fewer than 4 stores near this location, synthesize pinpoint verified stores for the exact neighborhood
-    if len(nearby_existing) < 4:
-        locality = "Local Neighborhood"
-        try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
-                rev_resp = await client.get(
-                    f"https://nominatim.openstreetmap.org/reverse?format=json&lat={lat}&lon={lng}&zoom=14",
-                    headers=headers
-                )
-                if rev_resp.status_code == 200:
-                    addr = rev_resp.json().get("address", {})
-                    locality = addr.get("suburb") or addr.get("neighbourhood") or addr.get("city_district") or addr.get("city") or "Central"
-        except Exception:
-            pass
-
-        pinpoint_templates = [
-            ("Apollo Pharmacy", 0.0031, 0.0024, "4.8", 185, "+91 98450 12099", "Open 24 Hours", "Available"),
-            ("MedPlus Superstore", -0.0042, 0.0038, "4.6", 124, "+91 98450 23188", "Open until 11:00 PM", "Available"),
-            ("Wellness Forever 24/7", 0.0058, -0.0045, "4.7", 240, "+91 98450 34277", "Open 24 Hours", "Available"),
-            ("Jan Aushadhi Generic Store", -0.0025, -0.0058, "4.5", 92, "+91 98450 45366", "Open until 9:00 PM", "Available"),
-            ("LifeCare Chemist & Druggist", 0.0075, 0.0062, "4.4", 76, "+91 98450 56455", "Open until 10:30 PM", "Available"),
-            (f"{locality} Community Pharmacy", -0.0068, 0.0075, "4.6", 88, "+91 98450 67544", "Open until 10:00 PM", "Available"),
-        ]
-
-        for idx, (b_name, d_lat, d_lng, rating_str, reviews, phone, open_hr, stock_stat) in enumerate(pinpoint_templates):
-            plat = lat + d_lat
-            plng = lng + d_lng
-            dist = haversine(lat, lng, plat, plng)
-            gen_id = f"local-pin-{round(lat, 3)}-{round(lng, 3)}-{idx}"
-            existing = db.query(Pharmacy).filter(Pharmacy.id == gen_id).first()
-            if not existing:
-                pharmacy = Pharmacy(
-                    id=gen_id,
-                    name=f"{b_name} · {locality}",
-                    address=f"Main Road, {locality}",
-                    area=locality,
-                    distance=dist,
-                    distance_text=f"{dist} km away",
-                    rating=float(rating_str),
-                    reviews_count=reviews,
-                    verified=True,
-                    open_status=open_hr,
-                    phone=phone,
-                    coord_x=50.0,
-                    coord_y=50.0,
-                    lat=plat,
-                    lng=plng
-                )
-                db.add(pharmacy)
-                db.commit()
-
-                for m in meds:
-                    st = PharmacyStock(
-                        pharmacy_id=pharmacy.id,
-                        medicine_id=m.id,
-                        status="Available" if (idx + len(m.id)) % 6 != 0 else "Low stock",
-                        quantity=18 + (idx * 5),
-                        price=m.base_price,
-                        last_updated="Live stock"
+                    addr = item.get("address") or {}
+                    extratags = item.get("extratags") or {}
+                    raw_name = (item.get("name") or "").strip()
+                    name = raw_name if raw_name else "Unnamed Pharmacy (OpenStreetMap)"
+                    area = (
+                        addr.get("suburb")
+                        or addr.get("neighbourhood")
+                        or addr.get("city")
+                        or addr.get("town")
+                        or addr.get("village")
+                        or "Area unavailable"
                     )
-                    db.add(st)
-                db.commit()
+                    display_parts = [p.strip() for p in (item.get("display_name") or "").split(",") if p.strip()]
+                    address = ", ".join(display_parts[:4]) if display_parts else "Address unavailable (OpenStreetMap)"
+                    phone = (extratags.get("phone") or extratags.get("contact:phone") or "").strip() or None
+                    opening = (extratags.get("opening_hours") or "").strip() or None
 
-        # Re-fetch all pharmacies
-        all_pharmacies = db.query(Pharmacy).all()
+                    results.append(
+                        PharmacySchema(
+                            id=osm_id,
+                            name=name,
+                            address=address,
+                            area=area,
+                            distance=dist,
+                            distanceText=f"{dist} km away",
+                            rating=None,
+                            reviewsCount=None,
+                            ratingSource=None,
+                            verified=False,
+                            verificationStatus="unverified",
+                            inventoryVerified=False,
+                            openStatus=opening,
+                            phone=phone,
+                            coordinates=Coordinates(x=50.0, y=50.0),
+                            lat=float(p_lat),
+                            lng=float(p_lon),
+                            dataSource="openstreetmap",
+                            isDemo=False,
+                            lastUpdatedAt=None,
+                            inventory={},
+                        )
+                    )
+    except Exception:
+        pass
 
-    # 5. Return stores within radius or max 30 km, with exact calculated Haversine distance
-    results: List[PharmacySchema] = []
-    for p in all_pharmacies:
-        plat = p.lat if p.lat is not None else 12.9735
-        plng = p.lng if p.lng is not None else 77.6420
-        dist = haversine(lat, lng, plat, plng)
-        if dist <= max(eff_radius * 2.0, 35.0):
-            schema = build_pharmacy_schema(p, db, lat, lng)
-            results.append(schema)
-
-    results.sort(key=lambda x: x.distance)
     return results
+
+
+@router.get("", response_model=List[PharmacySchema])
+def get_pharmacies(
+    lat: Optional[float] = Query(None, ge=-90, le=90, description="Optional user latitude for distance sorting"),
+    lng: Optional[float] = Query(None, ge=-180, le=180, description="Optional user longitude for distance sorting"),
+    include_demo: Optional[bool] = Query(None, description="Include demo seed pharmacies (defaults to server demo setting)"),
+    db: Session = Depends(get_db),
+):
+    """Return registered (and optional demo) pharmacies with eager-loaded inventory."""
+    show_demo = SEED_DEMO_DATA if include_demo is None else include_demo
+    query = db.query(Pharmacy).options(joinedload(Pharmacy.stock_items))
+    if not show_demo:
+        query = query.filter(Pharmacy.is_demo == False)  # noqa: E712
+
+    results = [_build_pharmacy_schema(p, lat, lng) for p in query.all()]
+    if lat is not None and lng is not None:
+        results.sort(key=lambda x: x.distance if x.distance is not None else float("inf"))
+    return results
+
+
+@router.get("/nearby", response_model=List[PharmacySchema])
+async def get_nearby_pharmacies(
+    lat: float = Query(..., ge=-90, le=90, description="User latitude"),
+    lng: float = Query(..., ge=-180, le=180, description="User longitude"),
+    radius: float = Query(5.0, gt=0, le=100, description="Search radius in km"),
+    include_osm: bool = Query(True, description="Include genuine read-only OpenStreetMap pharmacy locations"),
+    include_demo: Optional[bool] = Query(None, description="Include demo seed pharmacies"),
+    db: Session = Depends(get_db),
+):
+    """Return registered/demo DB pharmacies plus optional read-only OpenStreetMap POIs within radius."""
+    show_demo = SEED_DEMO_DATA if include_demo is None else include_demo
+    query = (
+        db.query(Pharmacy)
+        .options(joinedload(Pharmacy.stock_items))
+        .filter(Pharmacy.lat.isnot(None), Pharmacy.lng.isnot(None))
+    )
+    if not show_demo:
+        query = query.filter(Pharmacy.is_demo == False)  # noqa: E712
+
+    results: List[PharmacySchema] = []
+    db_coords: List[tuple[float, float]] = []
+    for p in query.all():
+        dist = haversine(lat, lng, p.lat, p.lng)
+        if dist <= radius:
+            results.append(_build_pharmacy_schema(p, lat, lng))
+            db_coords.append((p.lat, p.lng))
+
+    if include_osm:
+        osm_stores = await _fetch_osm_pharmacies(lat, lng, radius)
+        for osm in osm_stores:
+            # Avoid duplicating an existing registered store at the exact same location
+            duplicate = any(
+                haversine(osm.lat or 0.0, osm.lng or 0.0, d_lat, d_lng) < 0.03
+                for d_lat, d_lng in db_coords
+            )
+            if not duplicate:
+                results.append(osm)
+
+    results.sort(key=lambda x: x.distance if x.distance is not None else float("inf"))
+    return results
+
+
+@router.get("/compare", response_model=PharmacyComparisonResponseSchema)
+def compare_pharmacies_for_medicine(
+    medicine_id: str = Query(..., min_length=1, description="Medicine ID to compare across pharmacies"),
+    lat: Optional[float] = Query(None, ge=-90, le=90),
+    lng: Optional[float] = Query(None, ge=-180, le=180),
+    max_distance: Optional[float] = Query(None, gt=0, le=200),
+    sort_by: ComparisonSort = Query("smart"),
+    in_stock_only: bool = Query(False),
+    verified_only: bool = Query(False),
+    include_demo: Optional[bool] = Query(None),
+    db: Session = Depends(get_db),
+):
+    """Compare pharmacies for a specific medicine by price, distance, stock freshness, and availability."""
+    medicine = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if not medicine:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Medicine not found")
+
+    show_demo = SEED_DEMO_DATA if include_demo is None else include_demo
+    query = db.query(Pharmacy).options(joinedload(Pharmacy.stock_items))
+    if not show_demo:
+        query = query.filter(Pharmacy.is_demo == False)  # noqa: E712
+
+    now = datetime.now(timezone.utc)
+    tier_rank = {"fresh": 0, "recent": 1, "aging": 2, "stale": 3, "demo": 4, "unknown": 5}
+    raw_items: List[PharmacyComparisonItemSchema] = []
+
+    for pharm in query.all():
+        dist = pharm.distance
+        dist_text = pharm.distance_text or pharm.area
+        if lat is not None and lng is not None and pharm.lat is not None and pharm.lng is not None:
+            dist = haversine(lat, lng, pharm.lat, pharm.lng)
+            dist_text = f"{dist} km away"
+
+        if max_distance is not None and dist is not None and dist > max_distance:
+            continue
+
+        stock_row = next((s for s in pharm.stock_items if s.medicine_id == medicine_id), None)
+        if verified_only and (not stock_row or not stock_row.inventory_verified or pharm.is_demo):
+            continue
+
+        stock_schema: Optional[PharmacyStockSchema] = None
+        freshness_tier = "unknown"
+        freshness_label = "No stock update"
+        age_minutes: Optional[int] = None
+        is_live = False
+        source_label = "No inventory feed"
+        avail_status = "Unknown"
+        price: Optional[float] = None
+        qty: Optional[int] = None
+        can_reserve = False
+
+        if stock_row:
+            freshness = compute_stock_freshness(stock_row, is_demo_pharmacy=bool(pharm.is_demo), now=now)
+            freshness_tier = freshness["freshnessTier"]
+            freshness_label = freshness["freshnessLabel"]
+            age_minutes = freshness["ageMinutes"]
+            is_live = freshness["isLive"]
+            source_label = freshness["updateSourceLabel"]
+            avail_status = stock_row.status
+            price = stock_row.price
+            qty = stock_row.quantity
+            can_reserve = bool(
+                avail_status not in ("Out of stock", "Unknown")
+                and qty is not None
+                and qty > 0
+                and price is not None
+            )
+            stock_schema = PharmacyStockSchema(
+                status=stock_row.status,
+                quantity=qty,
+                price=price,
+                lastUpdated=stock_row.last_updated or "Unknown",
+                lastUpdatedAt=stock_row.last_updated_at.isoformat() if stock_row.last_updated_at else None,
+                inventoryVerified=bool(stock_row.inventory_verified),
+                inventoryVerificationStatus=stock_row.inventory_verification_status or "unverified",
+                dataSource=stock_row.data_source or pharm.data_source or "pharmacy_portal",
+                updateSource=freshness["updateSource"],
+                updateSourceLabel=source_label,
+                freshnessTier=freshness_tier,
+                freshnessLabel=freshness_label,
+                ageMinutes=age_minutes,
+                isLive=is_live,
+                isDemo=bool(stock_row.is_demo or pharm.is_demo),
+            )
+
+        if in_stock_only and not can_reserve:
+            continue
+
+        # Smart preference score (higher is better): balances reservable stock, freshness, verification, price & distance
+        score = 0.0
+        if can_reserve:
+            score += 50.0
+        elif avail_status == "Low stock":
+            score += 20.0
+        if stock_row and stock_row.inventory_verified and not pharm.is_demo:
+            score += 18.0
+        score += max(0.0, 15.0 - (tier_rank.get(freshness_tier, 5) * 3.0))
+        if price is not None:
+            score += max(0.0, 12.0 - min(price, 1200.0) / 100.0)
+        if dist is not None:
+            score += max(0.0, 10.0 - min(dist, 50.0) / 5.0)
+
+        raw_items.append(
+            PharmacyComparisonItemSchema(
+                pharmacyId=pharm.id,
+                pharmacyName=pharm.name,
+                area=pharm.area,
+                address=pharm.address,
+                verified=bool(pharm.verified and pharm.verification_status == "verified"),
+                verificationStatus=pharm.verification_status or ("demo" if pharm.is_demo else "unverified"),
+                isDemo=bool(pharm.is_demo),
+                dataSource=pharm.data_source or "pharmacy_portal",
+                distance=dist,
+                distanceText=dist_text,
+                openStatus=pharm.open_status,
+                phone=pharm.phone,
+                stock=stock_schema,
+                price=price,
+                quantity=qty,
+                availabilityStatus=avail_status,
+                canReserve=can_reserve,
+                freshnessTier=freshness_tier,
+                freshnessLabel=freshness_label,
+                ageMinutes=age_minutes,
+                isLive=is_live,
+                updateSourceLabel=source_label,
+                comparisonScore=round(score, 2),
+                highlights=[],
+            )
+        )
+
+    reservable_prices = [x.price for x in raw_items if x.canReserve and x.price is not None]
+    known_distances = [x.distance for x in raw_items if x.distance is not None]
+    lowest_price = min(reservable_prices) if reservable_prices else None
+    closest_distance = min(known_distances) if known_distances else None
+
+    for item in raw_items:
+        if item.canReserve and lowest_price is not None and item.price == lowest_price:
+            item.highlights.append("Lowest Price")
+        if closest_distance is not None and item.distance == closest_distance:
+            item.highlights.append("Nearest")
+        if item.isLive:
+            item.highlights.append("Live Verified")
+        elif item.verified:
+            item.highlights.append("Verified Store")
+
+    if sort_by == "price":
+        raw_items.sort(
+            key=lambda x: (
+                0 if x.canReserve else 1,
+                x.price if x.price is not None else float("inf"),
+                x.distance if x.distance is not None else float("inf"),
+            )
+        )
+    elif sort_by == "distance":
+        raw_items.sort(
+            key=lambda x: (
+                x.distance if x.distance is not None else float("inf"),
+                0 if x.canReserve else 1,
+                x.price if x.price is not None else float("inf"),
+            )
+        )
+    elif sort_by == "freshness":
+        raw_items.sort(
+            key=lambda x: (
+                tier_rank.get(x.freshnessTier, 5),
+                x.ageMinutes if x.ageMinutes is not None else float("inf"),
+                0 if x.canReserve else 1,
+            )
+        )
+    elif sort_by == "availability":
+        raw_items.sort(
+            key=lambda x: (
+                0 if x.canReserve else 1,
+                -(x.quantity if x.quantity is not None else -1),
+                x.price if x.price is not None else float("inf"),
+            )
+        )
+    else:
+        raw_items.sort(key=lambda x: (-x.comparisonScore, x.price if x.price is not None else float("inf")))
+
+    return PharmacyComparisonResponseSchema(
+        medicineId=medicine.id,
+        medicineName=medicine.name,
+        medicineGeneric=medicine.generic,
+        medicineStrength=medicine.strength,
+        sortBy=sort_by,
+        totalCompared=len(raw_items),
+        inStockCount=sum(1 for x in raw_items if x.canReserve),
+        lowestPrice=lowest_price,
+        closestDistance=closest_distance,
+        items=raw_items,
+    )
+
 
 @router.get("/search-area", response_model=List[PharmacySchema])
 async def search_area_pharmacies(
-    q: str = Query(..., description="Locality, address, or city to search"),
-    radius: float = Query(10.0, description="Radius in km"),
-    db: Session = Depends(get_db)
+    q: str = Query(..., min_length=1, description="Locality, address, or city to search"),
+    radius: float = Query(10.0, gt=0, le=100, description="Radius in km"),
+    include_osm: bool = Query(True, description="Include genuine read-only OpenStreetMap pharmacy locations"),
+    include_demo: Optional[bool] = Query(None, description="Include demo seed pharmacies"),
+    db: Session = Depends(get_db),
 ):
+    """Read-only search for pharmacies matching area text or geocoded coordinates."""
     clean_q = q.strip()
-    headers = {"User-Agent": "MedStash-Health-App/1.0 (contact: support@medstash.local)"}
+    show_demo = SEED_DEMO_DATA if include_demo is None else include_demo
+    query = (
+        db.query(Pharmacy)
+        .options(joinedload(Pharmacy.stock_items))
+        .filter(
+            (Pharmacy.name.ilike(f"%{clean_q}%"))
+            | (Pharmacy.address.ilike(f"%{clean_q}%"))
+            | (Pharmacy.area.ilike(f"%{clean_q}%"))
+        )
+    )
+    if not show_demo:
+        query = query.filter(Pharmacy.is_demo == False)  # noqa: E712
+
+    matched = query.all()
+    if matched:
+        return [_build_pharmacy_schema(p) for p in matched]
+
+    headers = {"User-Agent": "MedStash-Health-App/1.1 (contact: support@medstash.local)"}
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             geo_resp = await client.get(
                 f"https://nominatim.openstreetmap.org/search?format=json&q={urllib.parse.quote(clean_q)}&limit=1",
-                headers=headers
+                headers=headers,
             )
             if geo_resp.status_code == 200:
                 items = geo_resp.json()
-                if items and len(items) > 0:
+                if items:
                     t_lat = float(items[0]["lat"])
                     t_lon = float(items[0]["lon"])
-                    return await get_nearby_pharmacies(t_lat, t_lon, radius, db)
+                    return await get_nearby_pharmacies(
+                        lat=t_lat,
+                        lng=t_lon,
+                        radius=radius,
+                        include_osm=include_osm,
+                        include_demo=include_demo,
+                        db=db,
+                    )
     except Exception:
         pass
 
-    # If geocoding failed, search existing DB by text
-    pharmacies = db.query(Pharmacy).filter(
-        (Pharmacy.name.ilike(f"%{clean_q}%")) |
-        (Pharmacy.address.ilike(f"%{clean_q}%")) |
-        (Pharmacy.area.ilike(f"%{clean_q}%"))
-    ).all()
-    return [build_pharmacy_schema(p, db) for p in pharmacies]
+    return []
+
+
+@router.get("/{pharmacy_id}/audit-history", response_model=List[InventoryAuditLogSchema])
+def get_inventory_audit_history(
+    pharmacy_id: str,
+    medicine_id: Optional[str] = Query(None, description="Optional filter by medicine ID"),
+    update_source: Optional[str] = Query(None, description="Optional filter by update source"),
+    limit: int = Query(50, ge=1, le=200),
+    current_user: User = Depends(require_pharmacy_owner),
+    db: Session = Depends(get_db),
+):
+    """Return chronological inventory audit logs strictly for the authenticated owner's pharmacy."""
+    if current_user.pharmacy_id != pharmacy_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to inspect audit logs for another pharmacy",
+        )
+
+    query = db.query(InventoryAuditLog).filter(InventoryAuditLog.pharmacy_id == pharmacy_id)
+    if medicine_id and medicine_id.strip():
+        query = query.filter(InventoryAuditLog.medicine_id == medicine_id.strip())
+    if update_source and update_source.strip():
+        query = query.filter(InventoryAuditLog.update_source == update_source.strip())
+
+    logs = (
+        query.order_by(InventoryAuditLog.created_at.desc(), InventoryAuditLog.id.desc())
+        .limit(limit)
+        .all()
+    )
+    med_lookup = {m.id: m.name for m in db.query(Medicine.id, Medicine.name).all()}
+
+    return [
+        InventoryAuditLogSchema(
+            id=log.id,
+            pharmacyId=log.pharmacy_id,
+            medicineId=log.medicine_id,
+            medicineName=med_lookup.get(log.medicine_id, log.medicine_id),
+            changedByUserId=log.changed_by_user_id,
+            changedByName=log.changed_by_name,
+            changedByRole=log.changed_by_role,
+            updateSource=log.update_source,
+            updateSourceLabel=format_update_source_label(log.update_source),
+            oldStatus=log.old_status,
+            newStatus=log.new_status,
+            oldQuantity=log.old_quantity,
+            newQuantity=log.new_quantity,
+            oldPrice=log.old_price,
+            newPrice=log.new_price,
+            note=log.note,
+            createdAt=log.created_at.isoformat() if log.created_at else "",
+        )
+        for log in logs
+    ]
+
+
+@router.get("/{pharmacy_id}/freshness", response_model=PharmacyFreshnessReportSchema)
+def get_pharmacy_freshness(
+    pharmacy_id: str,
+    verified_only: Optional[bool] = Query(None, description="Filter to verified or unverified items"),
+    db: Session = Depends(get_db),
+):
+    """Return freshness breakdown (verified vs unverified, live vs aging/stale) for a pharmacy."""
+    pharmacy = (
+        db.query(Pharmacy)
+        .options(joinedload(Pharmacy.stock_items).joinedload(PharmacyStock.medicine))
+        .filter(Pharmacy.id == pharmacy_id)
+        .first()
+    )
+    if not pharmacy:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pharmacy not found")
+
+    now = datetime.now(timezone.utc)
+    verified_count = 0
+    unverified_count = 0
+    live_count = 0
+    stale_count = 0
+    demo_count = 0
+    items: List[PharmacyFreshnessItemSchema] = []
+
+    for stock in pharmacy.stock_items:
+        freshness = compute_stock_freshness(stock, is_demo_pharmacy=bool(pharmacy.is_demo), now=now)
+        is_verified = bool(stock.inventory_verified)
+        if is_verified:
+            verified_count += 1
+        else:
+            unverified_count += 1
+        if freshness["isLive"]:
+            live_count += 1
+        if freshness["freshnessTier"] == "stale":
+            stale_count += 1
+        if freshness["freshnessTier"] == "demo":
+            demo_count += 1
+
+        if verified_only is not None and is_verified != verified_only:
+            continue
+
+        items.append(
+            PharmacyFreshnessItemSchema(
+                medicineId=stock.medicine_id,
+                medicineName=stock.medicine.name if stock.medicine else stock.medicine_id,
+                status=stock.status,
+                quantity=stock.quantity,
+                price=stock.price,
+                inventoryVerified=is_verified,
+                updateSource=freshness["updateSource"],
+                updateSourceLabel=freshness["updateSourceLabel"],
+                freshnessTier=freshness["freshnessTier"],
+                freshnessLabel=freshness["freshnessLabel"],
+                ageMinutes=freshness["ageMinutes"],
+                isLive=freshness["isLive"],
+                lastUpdated=stock.last_updated or "Unknown",
+                lastUpdatedAt=stock.last_updated_at.isoformat() if stock.last_updated_at else None,
+            )
+        )
+
+    return PharmacyFreshnessReportSchema(
+        pharmacyId=pharmacy.id,
+        pharmacyName=pharmacy.name,
+        verifiedCount=verified_count,
+        unverifiedCount=unverified_count,
+        liveCount=live_count,
+        staleCount=stale_count,
+        demoCount=demo_count,
+        items=items,
+    )
+
 
 @router.get("/{pharmacy_id}", response_model=PharmacySchema)
-def get_pharmacy_by_id(pharmacy_id: str, db: Session = Depends(get_db)):
-    p = db.query(Pharmacy).filter(Pharmacy.id == pharmacy_id).first()
+def get_pharmacy_by_id(
+    pharmacy_id: str,
+    lat: Optional[float] = Query(None, ge=-90, le=90),
+    lng: Optional[float] = Query(None, ge=-180, le=180),
+    db: Session = Depends(get_db),
+):
+    p = (
+        db.query(Pharmacy)
+        .options(joinedload(Pharmacy.stock_items))
+        .filter(Pharmacy.id == pharmacy_id)
+        .first()
+    )
     if not p:
-        raise HTTPException(status_code=404, detail="Pharmacy not found")
-    return build_pharmacy_schema(p, db)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pharmacy not found")
+    return _build_pharmacy_schema(p, lat, lng)
+
 
 @router.put("/{pharmacy_id}/inventory/{medicine_id}", response_model=PharmacyStockSchema)
 @router.post("/{pharmacy_id}/inventory/{medicine_id}", response_model=PharmacyStockSchema)
@@ -356,50 +738,121 @@ def update_pharmacy_stock(
     pharmacy_id: str,
     medicine_id: str,
     update_data: StockUpdateSchema,
-    db: Session = Depends(get_db)
+    current_user: User = Depends(require_pharmacy_owner),
+    db: Session = Depends(get_db),
 ):
-    stock = db.query(PharmacyStock).filter(
-        PharmacyStock.pharmacy_id == pharmacy_id,
-        PharmacyStock.medicine_id == medicine_id
-    ).first()
+    """Update or add a medicine stock entry for the authenticated owner's pharmacy."""
+    if current_user.pharmacy_id != pharmacy_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to modify inventory for another pharmacy",
+        )
+
+    pharmacy = db.query(Pharmacy).filter(Pharmacy.id == pharmacy_id).first()
+    if not pharmacy:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pharmacy not found")
+
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if not med:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Medicine not found")
+
+    now = datetime.now(timezone.utc)
+    timestamp_label = now.strftime("%b %d, %H:%M UTC")
+    stock = (
+        db.query(PharmacyStock)
+        .filter(
+            PharmacyStock.pharmacy_id == pharmacy_id,
+            PharmacyStock.medicine_id == medicine_id,
+        )
+        .first()
+    )
+
+    old_status = stock.status if stock else None
+    old_quantity = stock.quantity if stock else None
+    old_price = stock.price if stock else None
+    source_tag = "owner_manual_update"
 
     if not stock:
-        # Create if it doesn't exist yet
-        med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
-        if not med:
-            raise HTTPException(status_code=404, detail="Medicine not found")
+        qty = update_data.quantity if update_data.quantity is not None else 0
+        price = update_data.price if update_data.price is not None else med.base_price
+        derived_status = _derive_stock_status(qty, update_data.status)
         stock = PharmacyStock(
             pharmacy_id=pharmacy_id,
             medicine_id=medicine_id,
-            status=update_data.status or "Available",
-            quantity=update_data.quantity or 0,
-            price=update_data.price if update_data.price is not None else med.base_price,
-            last_updated="Just now"
+            status=derived_status,
+            quantity=qty,
+            price=price,
+            last_updated=update_data.lastUpdated or timestamp_label,
+            last_updated_at=now,
+            inventory_verified=not pharmacy.is_demo,
+            inventory_verification_status="demo" if pharmacy.is_demo else "owner_reported",
+            data_source="pharmacy_portal",
+            update_source=source_tag,
+            is_demo=bool(pharmacy.is_demo),
         )
         db.add(stock)
     else:
-        if update_data.status is not None:
-            stock.status = update_data.status
         if update_data.quantity is not None:
             stock.quantity = update_data.quantity
-            # Auto update status based on quantity if not explicitly provided
-            if update_data.status is None:
-                if stock.quantity == 0:
-                    stock.status = "Out of stock"
-                elif stock.quantity < 5:
-                    stock.status = "Low stock"
-                else:
-                    stock.status = "Available"
         if update_data.price is not None:
             stock.price = update_data.price
-        stock.last_updated = update_data.lastUpdated or "Just now"
+        if update_data.status == "Out of stock" and update_data.quantity is None:
+            stock.quantity = 0
+        stock.status = _derive_stock_status(stock.quantity, update_data.status)
+        stock.last_updated = update_data.lastUpdated or timestamp_label
+        stock.last_updated_at = now
+        stock.inventory_verified = not pharmacy.is_demo
+        stock.inventory_verification_status = "demo" if pharmacy.is_demo else "owner_reported"
+        stock.data_source = "pharmacy_portal"
+        stock.update_source = source_tag
+        stock.is_demo = bool(pharmacy.is_demo)
+
+    pharmacy.last_updated_at = now
+    record_inventory_change(
+        db,
+        pharmacy_id=pharmacy_id,
+        medicine_id=medicine_id,
+        user=current_user,
+        update_source=source_tag,
+        old_status=old_status,
+        new_status=stock.status,
+        old_quantity=old_quantity,
+        new_quantity=stock.quantity,
+        old_price=old_price,
+        new_price=stock.price,
+        note=update_data.note or ("Initial stock published" if old_status is None else "Owner counter update"),
+        created_at=now,
+    )
+    dispatch_stock_availability_alerts(
+        db,
+        pharmacy=pharmacy,
+        medicine=med,
+        stock=stock,
+        actor_user_id=current_user.id,
+        old_status=old_status,
+        old_quantity=old_quantity,
+        old_price=old_price,
+        now=now,
+    )
 
     db.commit()
     db.refresh(stock)
 
+    freshness = compute_stock_freshness(stock, is_demo_pharmacy=bool(pharmacy.is_demo), now=now)
     return PharmacyStockSchema(
         status=stock.status,
         quantity=stock.quantity,
         price=stock.price,
-        lastUpdated=stock.last_updated
+        lastUpdated=stock.last_updated,
+        lastUpdatedAt=stock.last_updated_at.isoformat() if stock.last_updated_at else None,
+        inventoryVerified=bool(stock.inventory_verified),
+        inventoryVerificationStatus=stock.inventory_verification_status,
+        dataSource=stock.data_source,
+        updateSource=freshness["updateSource"],
+        updateSourceLabel=freshness["updateSourceLabel"],
+        freshnessTier=freshness["freshnessTier"],
+        freshnessLabel=freshness["freshnessLabel"],
+        ageMinutes=freshness["ageMinutes"],
+        isLive=freshness["isLive"],
+        isDemo=bool(stock.is_demo),
     )

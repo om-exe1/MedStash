@@ -1,6 +1,25 @@
-from sqlalchemy import Column, String, Integer, Float, Boolean, ForeignKey, Text, JSON
+from datetime import datetime, timezone
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    JSON,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import relationship
+
 from .database import Base
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
 
 class Medicine(Base):
     __tablename__ = "medicines"
@@ -30,31 +49,47 @@ class Pharmacy(Base):
     name = Column(String, nullable=False, index=True)
     address = Column(String, nullable=False)
     area = Column(String, nullable=False, index=True)
-    distance = Column(Float, default=0.0)
-    distance_text = Column(String, default="")
-    rating = Column(Float, default=5.0)
-    reviews_count = Column(Integer, default=0)
-    verified = Column(Boolean, default=True)
-    open_status = Column(String, default="Open 24 Hours")
-    phone = Column(String, default="")
+    distance = Column(Float, nullable=True)
+    distance_text = Column(String, nullable=True)
+    rating = Column(Float, nullable=True)
+    reviews_count = Column(Integer, nullable=True)
+    rating_source = Column(String, nullable=True)
+    verified = Column(Boolean, default=False, nullable=False)
+    verification_status = Column(String, default="unverified", nullable=False)  # verified, pending, unverified, demo
+    open_status = Column(String, nullable=True)
+    phone = Column(String, nullable=True)
     coord_x = Column(Float, default=50.0)
     coord_y = Column(Float, default=50.0)
     lat = Column(Float, nullable=True)
     lng = Column(Float, nullable=True)
+    data_source = Column(String, default="pharmacy_portal", nullable=False)  # openstreetmap, pharmacy_portal, demo_seed
+    is_demo = Column(Boolean, default=False, nullable=False, index=True)
+    last_updated_at = Column(DateTime(timezone=True), default=utc_now, nullable=True)
 
     stock_items = relationship("PharmacyStock", back_populates="pharmacy", cascade="all, delete-orphan")
 
 
 class PharmacyStock(Base):
     __tablename__ = "pharmacy_stock"
+    __table_args__ = (
+        UniqueConstraint("pharmacy_id", "medicine_id", name="uq_pharmacy_medicine"),
+        CheckConstraint("quantity IS NULL OR quantity >= 0", name="ck_stock_quantity_non_negative"),
+        CheckConstraint("price IS NULL OR price > 0", name="ck_stock_price_positive"),
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    pharmacy_id = Column(String, ForeignKey("pharmacies.id"), nullable=False, index=True)
-    medicine_id = Column(String, ForeignKey("medicines.id"), nullable=False, index=True)
-    status = Column(String, default="Available")  # Available, Low stock, Out of stock
-    quantity = Column(Integer, default=0)
-    price = Column(Float, nullable=False)
-    last_updated = Column(String, default="Just now")
+    pharmacy_id = Column(String, ForeignKey("pharmacies.id", ondelete="CASCADE"), nullable=False, index=True)
+    medicine_id = Column(String, ForeignKey("medicines.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String, default="Unknown", nullable=False)  # Available, Low stock, Out of stock, Unknown
+    quantity = Column(Integer, nullable=True)
+    price = Column(Float, nullable=True)
+    last_updated = Column(String, default="Unknown", nullable=False)
+    last_updated_at = Column(DateTime(timezone=True), default=utc_now, nullable=True)
+    inventory_verified = Column(Boolean, default=False, nullable=False)
+    inventory_verification_status = Column(String, default="unverified", nullable=False)  # verified, owner_reported, unverified, demo
+    data_source = Column(String, default="pharmacy_portal", nullable=False)  # pharmacy_portal, demo_seed
+    update_source = Column(String, default="pharmacy_portal", nullable=False)  # owner_manual_update, reservation_hold, reservation_cancel_restore, demo_seed
+    is_demo = Column(Boolean, default=False, nullable=False)
 
     pharmacy = relationship("Pharmacy", back_populates="stock_items")
     medicine = relationship("Medicine", back_populates="stock_items")
@@ -62,13 +97,23 @@ class PharmacyStock(Base):
 
 class Reservation(Base):
     __tablename__ = "reservations"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_reservation_quantity_positive"),
+        CheckConstraint("unit_price > 0", name="ck_reservation_unit_price_positive"),
+        CheckConstraint("total_price > 0", name="ck_reservation_total_price_positive"),
+    )
 
     id = Column(String, primary_key=True, index=True)
-    code = Column(String, nullable=False, index=True)
+    code = Column(String, nullable=False, unique=True, index=True)
+    qr_token = Column(String, nullable=True, unique=True, index=True)
+    idempotency_key = Column(String, nullable=True, unique=True, index=True)
+    user_id = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    verified_by_user_id = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     medicine_id = Column(String, ForeignKey("medicines.id"), nullable=False)
     medicine_name = Column(String, nullable=False)
     medicine_strength = Column(String, default="")
-    pharmacy_id = Column(String, ForeignKey("pharmacies.id"), nullable=False)
+    pharmacy_id = Column(String, ForeignKey("pharmacies.id"), nullable=False, index=True)
     pharmacy_name = Column(String, nullable=False)
     pharmacy_address = Column(String, default="")
     pharmacy_phone = Column(String, default="")
@@ -76,7 +121,9 @@ class Reservation(Base):
     quantity = Column(Integer, default=1)
     total_price = Column(Float, nullable=False)
     created_at = Column(String, nullable=False)
+    created_at_dt = Column(DateTime(timezone=True), default=utc_now, nullable=True, index=True)
     pickup_deadline = Column(String, nullable=False)
+    expires_at_dt = Column(DateTime(timezone=True), nullable=True)
     patient_name = Column(String, nullable=False)
     patient_phone = Column(String, default="")
     time_slot = Column(String, default="Today afternoon")
@@ -90,15 +137,74 @@ class User(Base):
     role = Column(String, nullable=False)  # "patient" or "pharmacy_owner"
     name = Column(String, nullable=False)
     email = Column(String, unique=True, index=True, nullable=False)
-    pharmacy_id = Column(String, nullable=True)
+    password_hash = Column(String, nullable=False)
+    pharmacy_id = Column(String, ForeignKey("pharmacies.id", ondelete="SET NULL"), nullable=True)
     pharmacy_name = Column(String, nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=True)
 
 
 class Notification(Base):
     __tablename__ = "notifications"
 
     id = Column(String, primary_key=True, index=True)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    category = Column(String, default="system", nullable=False)  # availability_alert, reservation, system
+    medicine_id = Column(String, ForeignKey("medicines.id", ondelete="SET NULL"), nullable=True)
+    pharmacy_id = Column(String, ForeignKey("pharmacies.id", ondelete="SET NULL"), nullable=True)
     title = Column(String, nullable=False)
     message = Column(String, nullable=False)
     time = Column(String, nullable=False)
+    created_at_dt = Column(DateTime(timezone=True), default=utc_now, nullable=True, index=True)
     read = Column(Boolean, default=False)
+
+
+class SavedMedicine(Base):
+    __tablename__ = "saved_medicines"
+    __table_args__ = (UniqueConstraint("user_id", "medicine_id", name="uq_saved_user_medicine"),)
+
+    id = Column(String, primary_key=True, index=True)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    medicine_id = Column(String, ForeignKey("medicines.id", ondelete="CASCADE"), nullable=False, index=True)
+    alert_enabled = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class AlertPreference(Base):
+    __tablename__ = "alert_preferences"
+
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    in_app_alerts_enabled = Column(Boolean, default=True, nullable=False)
+    notify_restock = Column(Boolean, default=True, nullable=False)
+    notify_low_stock = Column(Boolean, default=False, nullable=False)
+    notify_price_drop = Column(Boolean, default=False, nullable=False)
+    verified_stores_only = Column(Boolean, default=True, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class RevokedToken(Base):
+    __tablename__ = "revoked_tokens"
+
+    jti = Column(String, primary_key=True, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False, index=True)
+    revoked_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class InventoryAuditLog(Base):
+    __tablename__ = "inventory_audit_logs"
+
+    id = Column(String, primary_key=True, index=True)
+    pharmacy_id = Column(String, ForeignKey("pharmacies.id", ondelete="CASCADE"), nullable=False, index=True)
+    medicine_id = Column(String, ForeignKey("medicines.id", ondelete="CASCADE"), nullable=False, index=True)
+    changed_by_user_id = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    changed_by_name = Column(String, nullable=False, default="System")
+    changed_by_role = Column(String, nullable=False, default="system")
+    update_source = Column(String, nullable=False, default="pharmacy_portal")
+    old_status = Column(String, nullable=True)
+    new_status = Column(String, nullable=False)
+    old_quantity = Column(Integer, nullable=True)
+    new_quantity = Column(Integer, nullable=True)
+    old_price = Column(Float, nullable=True)
+    new_price = Column(Float, nullable=True)
+    note = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
