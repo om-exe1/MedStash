@@ -1,26 +1,34 @@
 from contextlib import asynccontextmanager
 import logging
+import threading
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from .config import CORS_ORIGINS, ENABLE_DEMO_LOGIN, SEED_DEMO_DATA
+from .config import CORS_ORIGINS, DATABASE_URL, ENABLE_DEMO_LOGIN, IS_VERCEL, SEED_DEMO_DATA
 from .database import Base, SessionLocal, engine, ensure_schema_updates
 from .routers import alerts, analytics, auth, medicines, notifications, pharmacies, reservations
 from .seed import seed_database
 
 logger = logging.getLogger("medstash.api")
+_init_lock = threading.Lock()
+
+
+def initialize_database() -> None:
+    """Create tables, apply idempotent schema updates, and seed baseline/demo data safely."""
+    with _init_lock:
+        Base.metadata.create_all(bind=engine)
+        ensure_schema_updates()
+        db = SessionLocal()
+        try:
+            seed_database(db, include_demo=SEED_DEMO_DATA)
+        finally:
+            db.close()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    ensure_schema_updates()
-    db = SessionLocal()
-    try:
-        seed_database(db, include_demo=SEED_DEMO_DATA)
-    finally:
-        db.close()
+    initialize_database()
     yield
 
 
@@ -63,11 +71,17 @@ app.include_router(alerts.router)
 @app.get("/api/", tags=["Health"])
 @app.get("/api/health", tags=["Health"])
 def health_check():
+    storage_backend = (
+        "ephemeral_tmp_sqlite"
+        if (IS_VERCEL and DATABASE_URL.startswith("sqlite"))
+        else ("sqlite" if DATABASE_URL.startswith("sqlite") else "postgresql")
+    )
     return {
         "status": "online",
         "service": "MedStash Backend API",
         "version": "1.1.0",
         "demoMode": SEED_DEMO_DATA,
         "demoLoginEnabled": ENABLE_DEMO_LOGIN,
+        "storageBackend": storage_backend,
         "docs": "/docs",
     }

@@ -1,0 +1,13 @@
+backend/.venv/
+backend/medstash.db
+backend/medstash.db-journal
+backend/medstash.db-wal
+backend/medstash.db-shm
+backend/tests/
+**/__pycache__/
+.pytest_cache/
+.env.local
+dist/
+docs/
+node_modules/
+push_to_github.bat

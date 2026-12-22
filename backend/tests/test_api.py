@@ -1320,3 +1320,47 @@ def test_sqlite_to_postgres_migration_utility_preserves_all_data(client):
         assert counts["skipped_existing"] == counts["source_count"]
 
 
+def test_vercel_serverless_entrypoint_boots_cleanly():
+    import subprocess
+
+    repo_root = Path(__file__).resolve().parents[2]
+    vercel_tmp = tempfile.mkdtemp(prefix="medstash_vercel_")
+    env = os.environ.copy()
+    env.pop("MEDSTASH_DB_PATH", None)
+    env.pop("DATABASE_URL", None)
+    env["VERCEL"] = "1"
+    env["VERCEL_ENV"] = "production"
+    env["TMP"] = vercel_tmp
+    env["TEMP"] = vercel_tmp
+    env["TMPDIR"] = vercel_tmp
+    env["ENVIRONMENT"] = "development"
+    env["SEED_DEMO_DATA"] = "true"
+    env["ENABLE_DEMO_LOGIN"] = "true"
+
+    script = (
+        "from fastapi.testclient import TestClient; "
+        "from api.index import app; "
+        "c = TestClient(app); "
+        "h = c.get('/api/health'); "
+        "assert h.status_code == 200, h.text; "
+        "assert h.json()['storageBackend'] == 'ephemeral_tmp_sqlite', h.json(); "
+        "m = c.get('/api/medicines'); "
+        "assert m.status_code == 200 and len(m.json()) >= 8; "
+        "p = c.get('/api/pharmacies'); "
+        "assert p.status_code == 200 and len(p.json()) >= 1; "
+        "d = c.post('/api/auth/demo-login', json={'role': 'patient'}); "
+        "assert d.status_code == 200, d.text"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+    assert os.path.exists(os.path.join(vercel_tmp, "medstash.db"))
+
+
+
