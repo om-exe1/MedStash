@@ -116,30 +116,20 @@ function readStoredCoords(): { lat: number; lng: number } | null {
 }
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [theme, setThemeState] = useState<"light" | "dark">(() => {
-    try {
-      const stored = localStorage.getItem("medstash_theme");
-      if (stored === "dark" || stored === "light") return stored;
-      if (typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches) {
-        return "dark";
-      }
-    } catch {
-      // Ignore
-    }
-    return "light";
-  });
+  const [theme] = useState<"light" | "dark">("light");
 
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
+    document.documentElement.setAttribute("data-theme", "light");
+    document.documentElement.classList.remove("dark");
     try {
-      localStorage.setItem("medstash_theme", theme);
+      localStorage.setItem("medstash_theme", "light");
     } catch {
       // Ignore
     }
-  }, [theme]);
+  }, []);
 
   const toggleTheme = () => {
-    setThemeState((prev) => (prev === "light" ? "dark" : "light"));
+    // Clinical Daylight theme is locked to high-contrast light mode.
   };
 
   useEffect(() => {

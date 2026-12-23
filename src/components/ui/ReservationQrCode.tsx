@@ -41,7 +41,7 @@ export const ReservationQrCode: React.FC<ReservationQrCodeProps> = ({
     return (
       <div
         style={{ width: size, height: size }}
-        className="mx-auto rounded-xl bg-white/90 border border-slate-200 flex items-center justify-center text-[11px] font-semibold text-slate-500 animate-pulse"
+        className="mx-auto rounded-xl bg-white border border-[#E2E8F0] flex items-center justify-center text-[11px] font-semibold text-[#64748B] animate-pulse"
       >
         Generating QR...
       </div>

@@ -592,7 +592,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
       {/* Pharmacy Store Banner — crisp layered instrument header */}
       <section className="surface-glass rounded-3xl p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-start sm:items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-navy-900 to-brand-900 text-brand-300 flex items-center justify-center shrink-0 shadow-contact-sm border border-white/15 specular-top-edge">
+          <div className="w-12 h-12 rounded-2xl bg-[#0F766E] text-white flex items-center justify-center shrink-0 shadow-contact-sm border border-[#115E59]/30 specular-top-edge">
             <Store size={24} aria-hidden="true" />
           </div>
           <div className="space-y-1">
@@ -691,7 +691,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
       <div
         role="tablist"
         aria-label="Store portal sections"
-        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-slate-900/[0.045] border border-slate-200/80"
+        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[#F1F5F9] border border-[#E2E8F0]"
       >
         {(
           [
@@ -719,7 +719,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                   layoutId="owner-tab-pill"
                   transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
                   aria-hidden="true"
-                  className="absolute inset-0 rounded-xl bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm specular-top-edge"
+                  className="absolute inset-0 rounded-xl bg-[#0F766E] shadow-contact-sm specular-top-edge"
                 />
               )}
               <span className="relative z-10 inline-flex items-center gap-2">
@@ -742,7 +742,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
               </label>
               <Search
                 size={15}
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#64748B]"
                 aria-hidden="true"
               />
               <input
@@ -751,12 +751,12 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter stock by name, salt, or category..."
-                className="w-full pl-9 pr-3 py-2 min-h-[40px] bg-surface-canvas border border-slate-300 rounded-xl text-xs text-navy-900 focus:bg-white focus:outline-none focus:border-clinical-600"
+                className="w-full pl-9 pr-3 py-2 min-h-[40px] bg-white border border-[#CBD5E1] rounded-xl text-xs text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#99F6E4]/60"
               />
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-900/[0.045] border border-slate-200/80">
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F1F5F9] border border-[#E2E8F0]">
                 {(["all", "Available", "Low stock", "Out of stock"] as const).map((s) => {
                   const active = statusFilter === s;
                   return (
@@ -774,7 +774,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                           layoutId="owner-status-pill"
                           transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
                           aria-hidden="true"
-                          className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                          className="absolute inset-0 rounded-lg bg-[#0F766E] shadow-contact-sm"
                         />
                       )}
                       <span className="relative z-10">{s === "all" ? "All Status" : s}</span>
@@ -818,7 +818,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                     <caption className="visually-hidden">
                       Inventory management table for {pharmacy.name}
                     </caption>
-                    <thead className="bg-surface-canvas border-b border-slate-200 text-slate-500 uppercase font-bold text-[11px] tracking-wider">
+                    <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] uppercase font-bold text-[11px] tracking-wider">
                       <tr>
                         <th scope="col" className="py-3.5 px-3 lg:px-4">Medicine &amp; Salt</th>
                         <th scope="col" className="hidden lg:table-cell py-3.5 px-3">Category</th>
@@ -1122,14 +1122,14 @@ export const PharmacyOwnerDashboard: React.FC = () => {
             </div>
 
             {scannerOpen && (
-              <div className="bg-navy-950 rounded-2xl p-3 max-w-md space-y-2">
+              <div className="surface-ink rounded-2xl p-3 max-w-md space-y-2 border border-slate-700">
                 <video
                   ref={videoRef}
                   muted
                   playsInline
                   className="w-full rounded-xl max-h-56 object-cover bg-black"
                 />
-                <p className="text-[11px] text-slate-300 text-center">
+                <p className="text-[11px] text-slate-200 text-center">
                   Point camera at the patient&apos;s MedStash pickup QR pass...
                 </p>
               </div>
@@ -1529,7 +1529,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                   id="audit-med-filter"
                   value={auditMedicineFilter}
                   onChange={(e) => setAuditMedicineFilter(e.target.value)}
-                  className="px-2.5 py-1.5 bg-surface-canvas border border-slate-300 rounded-xl text-xs font-semibold text-navy-900"
+                  className="px-2.5 py-1.5 bg-white border border-[#CBD5E1] rounded-xl text-xs font-semibold text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#99F6E4]/60"
                 >
                   <option value="">All Medications</option>
                   {stockedMedicines.map((m) => (
@@ -1541,14 +1541,14 @@ export const PharmacyOwnerDashboard: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2">
-                <label htmlFor="audit-src-filter" className="font-semibold text-navy-900">
+                <label htmlFor="audit-src-filter" className="font-semibold text-[#0F172A]">
                   Source:
                 </label>
                 <select
                   id="audit-src-filter"
                   value={auditSourceFilter}
                   onChange={(e) => setAuditSourceFilter(e.target.value)}
-                  className="px-2.5 py-1.5 bg-surface-canvas border border-slate-300 rounded-xl text-xs font-semibold text-navy-900"
+                  className="px-2.5 py-1.5 bg-white border border-[#CBD5E1] rounded-xl text-xs font-semibold text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#99F6E4]/60"
                 >
                   <option value="">All Sources</option>
                   <option value="owner_manual_update">Owner Counter Update</option>
@@ -1595,7 +1595,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                   <caption className="visually-hidden">
                     Chronological inventory audit history for {pharmacy.name}
                   </caption>
-                  <thead className="bg-surface-canvas border-b border-slate-200 text-slate-500 uppercase font-bold text-[10px] tracking-wider">
+                  <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569] uppercase font-bold text-[10px] tracking-wider">
                     <tr>
                       <th scope="col" className="py-3 px-4">Timestamp</th>
                       <th scope="col" className="py-3 px-3">Medication</th>
@@ -1678,18 +1678,17 @@ export const PharmacyOwnerDashboard: React.FC = () => {
               animate={prefersReducedMotion ? { opacity: 1 } : { x: 0, opacity: 1 }}
               exit={prefersReducedMotion ? { opacity: 0 } : { x: "100%", opacity: 0.9 }}
               transition={prefersReducedMotion ? { duration: 0.12 } : DRAWER_SPRING}
-              className="fixed top-3 right-3 bottom-3 w-[min(28rem,calc(100dvw-1.5rem))] z-[1150] surface-glass rounded-3xl p-5 sm:p-6 overflow-y-auto overscroll-contain shadow-contact-lg flex flex-col gap-5"
-              style={{ backgroundColor: "var(--surface-glass-strong)" }}
+              className="fixed top-3 right-3 bottom-3 w-[min(28rem,calc(100dvw-1.5rem))] z-[1150] bg-white border border-[#E2E8F0] text-[#0F172A] rounded-3xl p-5 sm:p-6 overflow-y-auto overscroll-contain shadow-contact-lg flex flex-col gap-5"
             >
-              <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200/70">
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#E2E8F0]">
                 <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-brand-700 block">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#0F766E] block">
                     Inventory Update
                   </span>
-                  <h1 id={addModalTitleId} className="text-lg font-extrabold text-navy-900">
+                  <h1 id={addModalTitleId} className="text-lg font-extrabold text-[#0F172A]">
                     Add Medicine to Store
                   </h1>
-                  <p className="text-xs text-ink-secondary mt-0.5">
+                  <p className="text-xs text-[#475569] mt-0.5">
                     Publish catalog stock and counter pricing for {pharmacy.name}.
                   </p>
                 </div>
@@ -1701,13 +1700,13 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                     addBtnRef.current?.focus();
                   }}
                   aria-label="Close add medicine drawer"
-                  className="p-2 min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl text-ink-secondary hover:text-navy-900 hover:bg-slate-900/5 transition-colors shrink-0"
+                  className="p-2 min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors shrink-0"
                 >
                   <X size={18} aria-hidden="true" />
                 </button>
               </div>
 
-              <div className="relative grid grid-cols-2 rounded-xl bg-slate-900/[0.045] border border-slate-200/80 p-1 text-xs font-semibold">
+              <div className="relative grid grid-cols-2 rounded-xl bg-[#F1F5F9] border border-[#E2E8F0] p-1 text-xs font-semibold">
                 {(
                   [
                     { key: "directory", label: "From Directory" },
@@ -1729,7 +1728,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                           layoutId="owner-modal-mode-pill"
                           transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
                           aria-hidden="true"
-                          className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                          className="absolute inset-0 rounded-lg bg-[#0F766E] shadow-contact-sm"
                         />
                       )}
                       <span className="relative z-10">{modeTab.label}</span>

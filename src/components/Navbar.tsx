@@ -132,7 +132,7 @@ export const Navbar: React.FC = () => {
             className="flex items-center gap-2.5 group shrink-0 rounded-xl focus-visible:outline-offset-4"
             onClick={() => setMobileMenuOpen(false)}
           >
-            <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-navy-900 via-navy-800 to-brand-900 text-brand-400 flex items-center justify-center shadow-contact-sm border border-white/15 specular-top-edge transition-transform duration-200 group-hover:scale-[1.03]">
+            <div className="relative w-9 h-9 rounded-xl bg-[#0F766E] text-white flex items-center justify-center shadow-contact-sm border border-[#115E59]/30 specular-top-edge transition-transform duration-200 group-hover:scale-[1.03]">
               <svg
                 aria-hidden="true"
                 viewBox="0 0 24 24"
@@ -146,10 +146,10 @@ export const Navbar: React.FC = () => {
               </svg>
             </div>
             <div className="flex flex-col">
-              <span className="font-extrabold text-lg sm:text-xl text-navy-900 tracking-tight leading-none">
-                Med<span className="text-brand-600">Stash</span>
+              <span className="font-extrabold text-lg sm:text-xl text-[#0F172A] tracking-tight leading-none">
+                Med<span className="text-[#0F766E]">Stash</span>
               </span>
-              <span className="text-[10px] text-ink-muted font-semibold tracking-wider uppercase mt-0.5">
+              <span className="text-[10px] text-[#64748B] font-semibold tracking-wider uppercase mt-0.5">
                 Pharmacy Network
               </span>
             </div>
@@ -158,7 +158,7 @@ export const Navbar: React.FC = () => {
           {/* Primary Desktop Navigation — sliding layoutId active pill (no nested backdrop-filter) */}
           <nav
             aria-label="Primary"
-            className="hidden lg:flex items-center gap-1 p-1 rounded-xl bg-slate-900/[0.04] border border-slate-900/[0.05]"
+            className="hidden lg:flex items-center gap-1 p-1 rounded-xl bg-[#F1F5F9] border border-[#E2E8F0]"
           >
             {navItems.map((item) => {
               const active = isRouteActive(item);
@@ -170,7 +170,7 @@ export const Navbar: React.FC = () => {
                   className={`relative px-3.5 py-2 rounded-lg text-sm font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
                     active
                       ? "text-white"
-                      : "text-ink-secondary hover:text-navy-900 hover:bg-white/70"
+                      : "text-[#334155] hover:text-[#0F172A] hover:bg-white"
                   }`}
                 >
                   {active && (
@@ -178,7 +178,7 @@ export const Navbar: React.FC = () => {
                       layoutId="navbar-active-pill"
                       transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
                       aria-hidden="true"
-                      className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm border border-navy-700/70 specular-top-edge"
+                      className="absolute inset-0 rounded-lg bg-[#0F766E] shadow-contact-sm border border-[#115E59]/70 specular-top-edge"
                     />
                   )}
                   <span className="relative z-10 inline-flex items-center gap-1.5">
@@ -189,8 +189,8 @@ export const Navbar: React.FC = () => {
                       <span
                         className={`ml-0.5 px-1.5 py-0.5 text-[11px] font-bold rounded-full tabular-nums leading-none ${
                           active
-                            ? "bg-brand-500 text-white"
-                            : "bg-brand-600 text-white"
+                            ? "bg-white text-[#0F766E]"
+                            : "bg-[#0F766E] text-white"
                         }`}
                       >
                         {item.badge}
@@ -209,12 +209,12 @@ export const Navbar: React.FC = () => {
               onClick={() => detectLiveLocation(true)}
               disabled={isLocating}
               aria-label={`Current location: ${locationName}. Click to detect GPS location`}
-              className="flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] text-xs text-ink-secondary hover:text-navy-900 bg-white/80 hover:bg-brand-50 border border-slate-200/90 hover:border-brand-200 rounded-xl transition-all shadow-contact-sm active:scale-[0.97] shrink-0"
+              className="flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] text-xs text-[#334155] hover:text-[#0F172A] bg-white hover:bg-[#E6F4F1] border border-[#CBD5E1] hover:border-[#99F6E4] rounded-xl transition-all shadow-contact-sm active:scale-[0.97] shrink-0"
             >
               <MapPin
                 size={14}
                 aria-hidden="true"
-                className={`text-brand-600 shrink-0 ${isLocating ? "animate-spin" : ""}`}
+                className={`text-[#0F766E] shrink-0 ${isLocating ? "animate-spin" : ""}`}
               />
               <span className="max-w-[126px] truncate font-semibold">
                 {isLocating ? "Locating..." : locationName}
@@ -254,9 +254,9 @@ export const Navbar: React.FC = () => {
               <div className="flex items-center gap-1.5 pl-2 border-l border-slate-200/80">
                 <Link
                   to={isChemist ? "/pharmacy-dashboard" : "/dashboard"}
-                  className="flex items-center gap-2 px-2.5 py-1.5 min-h-[38px] bg-white/80 hover:bg-brand-50/70 border border-slate-200/90 hover:border-brand-200 rounded-xl text-xs transition-all shadow-contact-sm active:scale-[0.98]"
+                  className="flex items-center gap-2 px-2.5 py-1.5 min-h-[38px] bg-white hover:bg-[#E6F4F1] border border-[#E2E8F0] hover:border-[#99F6E4] rounded-xl text-xs transition-all shadow-contact-sm active:scale-[0.98]"
                 >
-                  <span className="w-6 h-6 rounded-lg bg-gradient-to-br from-navy-900 to-brand-800 text-white flex items-center justify-center shrink-0">
+                  <span className="w-6 h-6 rounded-lg bg-[#0F766E] text-white flex items-center justify-center shrink-0">
                     {isChemist ? (
                       <Store size={12} aria-hidden="true" />
                     ) : (
@@ -264,10 +264,10 @@ export const Navbar: React.FC = () => {
                     )}
                   </span>
                   <div className="hidden xl:flex flex-col text-left leading-tight">
-                    <span className="font-bold text-navy-900 truncate max-w-[100px]">
+                    <span className="font-bold text-[#0F172A] truncate max-w-[100px]">
                       {currentUser.name}
                     </span>
-                    <span className="text-[10px] text-ink-muted font-medium">
+                    <span className="text-[10px] text-[#64748B] font-medium">
                       {isChemist ? "Chemist Owner" : "Patient"}
                     </span>
                   </div>
@@ -276,7 +276,7 @@ export const Navbar: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleLogout}
-                  className="p-2 min-w-[38px] min-h-[38px] inline-flex items-center justify-center text-ink-muted hover:text-alert-coral-ink hover:bg-alert-coral-bg rounded-xl border border-transparent hover:border-alert-coral-border transition-all active:scale-[0.96] shrink-0"
+                  className="p-2 min-w-[38px] min-h-[38px] inline-flex items-center justify-center text-[#475569] hover:text-[#991B1B] hover:bg-[#FEF2F2] rounded-xl border border-transparent hover:border-[#FECACA] transition-all active:scale-[0.96] shrink-0"
                   aria-label="Sign out"
                   title="Sign out"
                 >
@@ -296,7 +296,7 @@ export const Navbar: React.FC = () => {
             ref={triggerRef}
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className="lg:hidden p-2.5 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-navy-900 bg-white/80 hover:bg-brand-50 rounded-xl border border-slate-200/90 shadow-contact-sm transition-all active:scale-[0.96]"
+            className="lg:hidden p-2.5 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-[#0F172A] bg-white hover:bg-[#E6F4F1] rounded-xl border border-[#CBD5E1] shadow-contact-sm transition-all active:scale-[0.96]"
             aria-expanded={mobileMenuOpen}
             aria-controls="mobile-nav-drawer"
             aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
@@ -370,13 +370,12 @@ export const Navbar: React.FC = () => {
                   : { opacity: 0, x: 28, scale: 0.98 }
               }
               transition={prefersReducedMotion ? { duration: 0.08 } : DRAWER_SPRING}
-              className="lg:hidden fixed top-3 right-3 bottom-3 w-[min(22rem,calc(100dvw-1.5rem))] z-[1100] surface-glass rounded-3xl p-4 flex flex-col gap-4 overflow-y-auto overscroll-contain shadow-contact-lg"
-              style={{ backgroundColor: "var(--surface-glass-strong)" }}
+              className="lg:hidden fixed top-3 right-3 bottom-3 w-[min(22rem,calc(100dvw-1.5rem))] z-[1100] bg-white border border-[#E2E8F0] rounded-3xl p-4 flex flex-col gap-4 overflow-y-auto overscroll-contain shadow-contact-lg text-[#0F172A]"
             >
               {/* Drawer Header */}
-              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#E2E8F0]">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-navy-900 to-brand-900 text-brand-400 flex items-center justify-center shadow-contact-sm">
+                  <div className="w-8 h-8 rounded-xl bg-[#0F766E] text-white flex items-center justify-center shadow-contact-sm">
                     <svg
                       aria-hidden="true"
                       viewBox="0 0 24 24"
@@ -389,8 +388,8 @@ export const Navbar: React.FC = () => {
                       <path d="M12 5v14M5 12h14" />
                     </svg>
                   </div>
-                  <span className="font-extrabold text-base text-navy-900 tracking-tight">
-                    Med<span className="text-brand-600">Stash</span>
+                  <span className="font-extrabold text-base text-[#0F172A] tracking-tight">
+                    Med<span className="text-[#0F766E]">Stash</span>
                   </span>
                 </div>
                 <button
@@ -400,7 +399,7 @@ export const Navbar: React.FC = () => {
                     triggerRef.current?.focus();
                   }}
                   aria-label="Close navigation menu"
-                  className="p-2 min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-xl text-ink-secondary hover:text-navy-900 hover:bg-slate-900/5 transition-colors"
+                  className="p-2 min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-xl text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors"
                 >
                   <X size={18} aria-hidden="true" />
                 </button>
@@ -456,8 +455,8 @@ export const Navbar: React.FC = () => {
                       onClick={() => setMobileMenuOpen(false)}
                       className={`relative flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-semibold transition-colors ${
                         active
-                          ? "bg-gradient-to-b from-navy-800 to-navy-900 text-white shadow-contact-sm border border-navy-700/70 specular-top-edge"
-                          : "text-ink-secondary hover:text-navy-900 hover:bg-slate-900/[0.04]"
+                          ? "bg-[#0F766E] text-white shadow-contact-sm border border-[#115E59]/70 specular-top-edge"
+                          : "text-[#334155] hover:text-[#0F172A] hover:bg-[#F1F5F9]"
                       }`}
                     >
                       <span className="inline-flex items-center gap-2">
@@ -466,7 +465,11 @@ export const Navbar: React.FC = () => {
                         <span>{item.label}</span>
                       </span>
                       {item.badge != null && item.badge > 0 && (
-                        <span className="px-2 py-0.5 bg-brand-600 text-white text-xs font-bold rounded-full tabular-nums">
+                        <span
+                          className={`px-2 py-0.5 text-xs font-bold rounded-full tabular-nums ${
+                            active ? "bg-white text-[#0F766E]" : "bg-[#0F766E] text-white"
+                          }`}
+                        >
                           {item.badge}
                         </span>
                       )}
@@ -480,7 +483,7 @@ export const Navbar: React.FC = () => {
                 {currentUser ? (
                   <>
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-navy-900 to-brand-800 text-white flex items-center justify-center shrink-0">
+                      <span className="w-8 h-8 rounded-xl bg-[#0F766E] text-white flex items-center justify-center shrink-0">
                         {isChemist ? (
                           <Store size={14} aria-hidden="true" />
                         ) : (
@@ -488,10 +491,10 @@ export const Navbar: React.FC = () => {
                         )}
                       </span>
                       <div className="min-w-0">
-                        <span className="text-xs font-bold text-navy-900 block truncate">
+                        <span className="text-xs font-bold text-[#0F172A] block truncate">
                           {currentUser.name}
                         </span>
-                        <span className="text-[11px] text-ink-muted">
+                        <span className="text-[11px] text-[#64748B]">
                           {isChemist ? "Pharmacy Owner" : "Patient Account"}
                         </span>
                       </div>

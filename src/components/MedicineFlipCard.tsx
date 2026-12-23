@@ -156,7 +156,7 @@ export const MedicineFlipCard: React.FC<MedicineFlipCardProps> = ({
                   onClick={() => onToggleSave(medicine.id)}
                   aria-pressed={saved}
                   aria-label={saved ? `Remove ${medicine.name} from saved` : `Save ${medicine.name}`}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-alert-coral hover:bg-alert-coral-bg transition-colors shrink-0"
+                  className="p-1.5 rounded-lg text-[#64748B] hover:text-[#991B1B] hover:bg-[#FEF2F2] transition-colors shrink-0"
                 >
                   <Heart
                     size={16}

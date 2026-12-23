@@ -99,37 +99,37 @@ const SceneContent: React.FC<SceneContentProps> = ({ paused, pointerRef }) => {
     });
 
     const innerRingMat = new THREE.MeshStandardMaterial({
-      color: "#5eead4",
-      roughness: 0.26,
-      metalness: 0.62,
+      color: "#0f766e",
+      roughness: 0.28,
+      metalness: 0.45,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.62,
     });
 
     const outerRingMat = new THREE.MeshStandardMaterial({
-      color: "#94a3b8",
-      roughness: 0.3,
-      metalness: 0.65,
+      color: "#64748b",
+      roughness: 0.34,
+      metalness: 0.45,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.38,
     });
 
     const crossMat = new THREE.MeshPhysicalMaterial({
-      color: "#14b8a6",
-      emissive: "#0f766e",
-      emissiveIntensity: 0.2,
+      color: "#0f766e",
+      emissive: "#115e59",
+      emissiveIntensity: 0.14,
       roughness: 0.22,
-      metalness: 0.18,
+      metalness: 0.16,
       clearcoat: 0.88,
       clearcoatRoughness: 0.12,
     });
 
     const crossHaloMat = new THREE.MeshStandardMaterial({
-      color: "#e2e8f0",
-      roughness: 0.25,
-      metalness: 0.55,
+      color: "#94a3b8",
+      roughness: 0.28,
+      metalness: 0.5,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.6,
     });
 
     const pelletMats = MICRO_PELLET_SPECS.map(
@@ -283,11 +283,11 @@ const SceneContent: React.FC<SceneContentProps> = ({ paused, pointerRef }) => {
 
   return (
     <>
-      {/* Soft Studio Lighting aligned with top-left key light */}
-      <hemisphereLight args={["#e0f2fe", "#0b1f3a", 1.35]} />
-      <directionalLight position={[-4.5, 5.5, 5]} intensity={2.15} color="#ffffff" />
-      <directionalLight position={[4.5, 2.2, -3.5]} intensity={1.15} color="#5eead4" />
-      <pointLight position={[0.9, -2.4, 2.4]} intensity={1.5} distance={10} color="#2dd4bf" />
+      {/* Soft Daylight Studio Lighting matching #F4F7FA canvas */}
+      <hemisphereLight args={["#ffffff", "#cbd5e1", 1.55]} />
+      <directionalLight position={[-4.5, 5.5, 5]} intensity={2.0} color="#ffffff" />
+      <directionalLight position={[4.5, 2.2, -3.5]} intensity={0.95} color="#99f6e4" />
+      <pointLight position={[0.9, -2.4, 2.4]} intensity={1.0} distance={10} color="#14b8a6" />
 
       <group ref={rootRef}>
         {/* Frosted Translucent Medical Capsule */}

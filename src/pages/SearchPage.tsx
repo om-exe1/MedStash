@@ -440,8 +440,8 @@ export const SearchPage: React.FC = () => {
               aria-pressed={prescriptionType === t}
               className={`py-1.5 rounded-lg text-xs transition-colors ${
                 prescriptionType === t
-                  ? "bg-navy-900 text-white font-bold shadow-xs"
-                  : "text-slate-600 hover:text-navy-900"
+                  ? "bg-[#0F766E] text-white font-bold shadow-xs"
+                  : "text-[#334155] hover:text-[#0F172A] hover:bg-white"
               }`}
             >
               {t.toUpperCase()}
@@ -499,7 +499,7 @@ export const SearchPage: React.FC = () => {
               onClick={() => setInStockOnly((v) => !v)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-semibold border transition-colors ${
                 inStockOnly
-                  ? "bg-emeraldTrust-600 text-white border-emeraldTrust-700 shadow-contact-sm"
+                  ? "bg-[#047857] text-white border-[#065F46] shadow-contact-sm"
                   : "bg-white/90 text-ink-secondary border-slate-200/90 hover:border-brand-200 hover:text-navy-900"
               }`}
             >
@@ -513,8 +513,8 @@ export const SearchPage: React.FC = () => {
               onClick={() => setOpen24Only((v) => !v)}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-semibold border transition-colors ${
                 open24Only
-                  ? "bg-navy-900 text-white border-navy-800 shadow-contact-sm"
-                  : "bg-white/90 text-ink-secondary border-slate-200/90 hover:border-brand-200 hover:text-navy-900"
+                  ? "bg-[#0F766E] text-white border-[#115E59] shadow-contact-sm"
+                  : "bg-white text-[#334155] border-[#CBD5E1] hover:border-[#99F6E4] hover:text-[#0F172A]"
               }`}
             >
               <Clock size={13} aria-hidden="true" />
@@ -525,7 +525,7 @@ export const SearchPage: React.FC = () => {
             <div
               role="group"
               aria-label="Quick sort"
-              className="inline-flex items-center p-1 rounded-xl bg-slate-900/[0.045] border border-slate-200/80 text-xs font-semibold"
+              className="inline-flex items-center p-1 rounded-xl bg-[#F1F5F9] border border-[#E2E8F0] text-xs font-semibold"
             >
               {(
                 [
@@ -550,7 +550,7 @@ export const SearchPage: React.FC = () => {
                         layoutId="search-sort-pill"
                         transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
                         aria-hidden="true"
-                        className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                        className="absolute inset-0 rounded-lg bg-[#0F766E] shadow-contact-sm"
                       />
                     )}
                     <span className="relative z-10">{opt.label}</span>
@@ -631,7 +631,7 @@ export const SearchPage: React.FC = () => {
             <div className="relative flex-1 sm:w-64">
               <Search
                 size={14}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-[#64748B]"
                 aria-hidden="true"
               />
               <input
@@ -640,7 +640,7 @@ export const SearchPage: React.FC = () => {
                 placeholder="Change locality (e.g. Indiranagar)..."
                 value={areaInput}
                 onChange={(e) => setAreaInput(e.target.value)}
-                className="w-full pl-8 pr-3 py-2 min-h-[38px] text-xs border border-slate-300 rounded-xl bg-surface-base focus:bg-white focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100 transition-colors"
+                className="w-full pl-8 pr-3 py-2 min-h-[38px] text-xs border border-[#CBD5E1] rounded-xl bg-white text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#99F6E4]/60 transition-colors"
               />
             </div>
             <button
@@ -728,7 +728,7 @@ export const SearchPage: React.FC = () => {
                 medicines{urlQuery && <> for &ldquo;<strong>{urlQuery}</strong>&rdquo;</>}
               </span>
 
-              <div className="inline-flex items-center rounded-xl bg-slate-900/[0.045] border border-slate-200/80 p-1 text-xs">
+              <div className="inline-flex items-center rounded-xl bg-[#F1F5F9] border border-[#E2E8F0] p-1 text-xs">
                 <button
                   type="button"
                   onClick={() => setViewMode("list")}
@@ -898,8 +898,8 @@ export const SearchPage: React.FC = () => {
                         onClick={() => setFocusedMedicineId(med.id)}
                         className={`px-3.5 py-2 rounded-xl text-left border transition-all shrink-0 text-xs ${
                           isSelected
-                            ? "border-navy-900 bg-navy-900 text-white shadow-sm"
-                            : "border-slate-200 bg-white text-slate-700 hover:border-clinical-300"
+                            ? "border-[#115E59] bg-[#0F766E] text-white shadow-sm"
+                            : "border-[#CBD5E1] bg-white text-[#334155] hover:border-[#0F766E]"
                         }`}
                       >
                         <div className="font-bold flex items-center gap-1.5">
@@ -918,7 +918,7 @@ export const SearchPage: React.FC = () => {
                         </div>
                         <div
                           className={`text-[11px] mt-0.5 ${
-                            isSelected ? "text-slate-300" : "text-slate-500"
+                            isSelected ? "text-[#E6F4F1]" : "text-[#64748B]"
                           }`}
                         >
                           {med.generic} · ₹{med.basePrice}

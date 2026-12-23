@@ -3,122 +3,137 @@
 @tailwind utilities;
 
 /* ==========================================================================
-   MedStash — "Clinical Glass & Precision Depth" Design System
-   Primary: Medical Emerald / Teal (#0D9488 / #059669) anchored by Navy (#0B1F3A)
-   Text: Cool Slate hierarchy (#0F172A → #334155 → #64748B)
-   Alerts: Amber (#D97706) & Coral (#E14D43) strictly for stock warnings & countdowns
-   Surfaces: Layered base, frosted glass (top-left light bevel), and elevated plane
+   MedStash — "Clinical Daylight" High-Contrast Light-First Design System
+   Canonical Surface Tokens: #F4F7FA canvas -> #FFFFFF surface -> #F1F5F9 subtle
+   Canonical Ink Tokens: #0F172A primary -> #334155/#475569 secondary -> #64748B muted floor
+   Brand: Medical Teal #0F766E (hover #115E59) | Soft #E6F4F1 / #99F6E4 / #115E59
+   Status: Success #065F46 | Warning #92400E | Danger #991B1B | Info #1E40AF
    ========================================================================== */
 
 :root {
-  /* Legacy core references preserved for backward compatibility */
-  --ms-navy-900: #0B1F3A;
-  --ms-navy-800: #102A4C;
-  --ms-blue-700: #1D4ED8;
-  --ms-blue-600: #2563EB;
-  --ms-teal-600: #0D9488;
-  --ms-teal-700: #0F766E;
-  --ms-emerald-600: #059669;
-  --ms-canvas: #F4F7FA;
-  --ms-border: #D8E1EC;
+  color-scheme: light;
 
-  /* Brand & Healthcare Trust Accents */
-  --brand-primary: #0D9488;
-  --brand-primary-hover: #0F766E;
-  --brand-emerald: #059669;
-  --brand-soft: #F0FDFA;
-  --brand-ring: rgba(13, 148, 136, 0.24);
+  /* Canonical "Clinical Daylight" Surface Tokens */
+  --bg-canvas: #F4F7FA;
+  --bg-surface: #FFFFFF;
+  --bg-surface-subtle: #F1F5F9;
+  --bg-table-header: #F8FAFC;
+  --bg-glass: rgba(255, 255, 255, 0.90);
+  --border-subtle: #E2E8F0;
+  --border-strong: #CBD5E1;
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px -12px rgba(15, 23, 42, 0.08);
 
-  /* Alert Accents (strictly stock warnings & active countdowns) */
-  --alert-amber: #D97706;
-  --alert-amber-soft: #FEF3C7;
-  --alert-amber-ink: #92400E;
-  --alert-coral: #E14D43;
-  --alert-coral-soft: #FFF1F0;
-  --alert-coral-ink: #9F1D1D;
-
-  /* Cool Slate Text Hierarchy */
+  /* Canonical Ink (Text & Icon) Tokens — WCAG AA compliant floor on white */
   --ink-primary: #0F172A;
   --ink-secondary: #334155;
   --ink-muted: #64748B;
-  --ink-subtle: #94A3B8;
+  --ink-subtle: #64748B;
+  --ink-inverse: #FFFFFF;
 
-  /* Semantic Elevation Surfaces (Light Default) */
-  --surface-base: #F4F7FA;
-  --surface-glass: rgba(255, 255, 255, 0.76);
-  --surface-glass-strong: rgba(255, 255, 255, 0.90);
-  --surface-glass-fallback: rgba(255, 255, 255, 0.96);
-  --surface-glass-top-border: rgba(255, 255, 255, 0.92);
-  --surface-glass-edge-border: rgba(15, 23, 42, 0.08);
+  /* Canonical Brand & Semantic Tokens */
+  --brand-solid: #0F766E;
+  --brand-solid-hover: #115E59;
+  --brand-soft-bg: #E6F4F1;
+  --brand-soft-border: #99F6E4;
+  --brand-soft-ink: #115E59;
+
+  --status-success-bg: #ECFDF5;
+  --status-success-border: #A7F3D0;
+  --status-success-ink: #065F46;
+  --status-warning-bg: #FFFBEB;
+  --status-warning-border: #FDE68A;
+  --status-warning-ink: #92400E;
+  --status-danger-bg: #FEF2F2;
+  --status-danger-border: #FECACA;
+  --status-danger-ink: #991B1B;
+  --status-info-bg: #EFF6FF;
+  --status-info-border: #BFDBFE;
+  --status-info-ink: #1E40AF;
+
+  /* Legacy core references aliased to Clinical Daylight */
+  --ms-navy-900: #0B1F3A;
+  --ms-navy-800: #102A4C;
+  --ms-blue-700: #1E40AF;
+  --ms-blue-600: #2563EB;
+  --ms-teal-600: #0F766E;
+  --ms-teal-700: #115E59;
+  --ms-emerald-600: #065F46;
+  --ms-canvas: var(--bg-canvas);
+  --ms-border: var(--border-subtle);
+
+  /* Brand & Healthcare Trust Accents */
+  --brand-primary: #0F766E;
+  --brand-primary-hover: #115E59;
+  --brand-emerald: #059669;
+  --brand-soft: var(--brand-soft-bg);
+  --brand-ring: rgba(15, 118, 110, 0.24);
+
+  /* Alert Accents (strictly stock warnings & active countdowns) */
+  --alert-amber: #D97706;
+  --alert-amber-soft: var(--status-warning-bg);
+  --alert-amber-ink: var(--status-warning-ink);
+  --alert-coral: #DC2626;
+  --alert-coral-soft: var(--status-danger-bg);
+  --alert-coral-ink: var(--status-danger-ink);
+
+  /* Semantic Elevation Surfaces (Light-Only Global Bridge) */
+  --surface-base: var(--bg-canvas);
+  --surface-glass: var(--bg-glass);
+  --surface-glass-strong: rgba(255, 255, 255, 0.96);
+  --surface-glass-fallback: rgba(255, 255, 255, 0.98);
+  --surface-glass-top-border: #FFFFFF;
+  --surface-glass-edge-border: var(--border-subtle);
   --surface-glass-inset:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.94),
-    inset 1px 0 0 0 rgba(255, 255, 255, 0.56);
-  --surface-elevated: #FFFFFF;
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.96),
+    inset 1px 0 0 0 rgba(255, 255, 255, 0.64);
+  --surface-elevated: var(--bg-surface);
 
-  /* Soft Multi-Layered Contact Shadows (Ambient + Key Light from Top-Left) */
+  /* Soft Multi-Layered Contact Shadows */
   --shadow-contact-sm:
-    0 1px 2px rgba(15, 23, 42, 0.04),
-    0 4px 10px -2px rgba(11, 31, 58, 0.05);
-  --shadow-contact-md:
-    0 1px 2px rgba(15, 23, 42, 0.04),
-    0 10px 24px -6px rgba(11, 31, 58, 0.09),
-    0 2px 6px -1px rgba(13, 148, 136, 0.05);
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 4px 10px -2px rgba(15, 23, 42, 0.05);
+  --shadow-contact-md: var(--shadow-card);
   --shadow-contact-lg:
-    0 2px 6px rgba(15, 23, 42, 0.05),
-    0 18px 40px -12px rgba(11, 31, 58, 0.15),
-    0 6px 16px -6px rgba(13, 148, 136, 0.08);
+    0 2px 6px rgba(15, 23, 42, 0.06),
+    0 18px 40px -12px rgba(15, 23, 42, 0.14),
+    0 6px 16px -6px rgba(15, 118, 110, 0.07);
 
   /* Clinical Glass Blur Radius (tuned for 60fps scrolling) */
-  --glass-blur: 14px;
-  --glass-blur-dock: 16px;
+  --glass-blur: 12px;
+  --glass-blur-dock: 12px;
 }
 
-/* Lighter blur & slightly higher opacity on mobile/coarse pointers for smooth scrolling and contrast */
+/* Lighter blur & higher opacity on mobile/coarse pointers for smooth scrolling and contrast */
 @media (max-width: 767px), (pointer: coarse) {
   :root {
     --glass-blur: 8px;
     --glass-blur-dock: 10px;
-    --surface-glass: rgba(255, 255, 255, 0.86);
-    --surface-glass-strong: rgba(255, 255, 255, 0.94);
+    --bg-glass: rgba(255, 255, 255, 0.94);
+    --surface-glass: rgba(255, 255, 255, 0.94);
+    --surface-glass-strong: rgba(255, 255, 255, 0.98);
   }
 }
 
-/* Dark-aware token overrides for explicit dark containers / future theme toggle */
+/* Neutralize any accidental .dark or [data-theme="dark"] attributes on root/wrappers */
 .dark,
-[data-theme="dark"],
-[data-surface="dark"] {
-  --ink-primary: #F1F5F9;
-  --ink-secondary: #CBD5E1;
-  --ink-muted: #94A3B8;
-  --ink-subtle: #64748B;
+[data-theme="dark"] {
+  color-scheme: light;
+}
 
-  --surface-base: #071322;
-  --surface-glass: rgba(11, 31, 58, 0.72);
-  --surface-glass-strong: rgba(11, 31, 58, 0.88);
-  --surface-glass-fallback: rgba(11, 31, 58, 0.96);
-  --surface-glass-top-border: rgba(255, 255, 255, 0.22);
-  --surface-glass-edge-border: rgba(255, 255, 255, 0.08);
-  --surface-glass-inset:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
-    inset 1px 0 0 0 rgba(255, 255, 255, 0.10);
-  --surface-elevated: #102A4C;
-
-  --shadow-contact-sm:
-    0 1px 2px rgba(2, 6, 23, 0.28),
-    0 4px 12px -2px rgba(2, 6, 23, 0.24);
-  --shadow-contact-md:
-    0 2px 4px rgba(2, 6, 23, 0.30),
-    0 12px 28px -8px rgba(2, 6, 23, 0.42),
-    0 2px 8px -2px rgba(20, 184, 166, 0.10);
-  --shadow-contact-lg:
-    0 4px 8px rgba(2, 6, 23, 0.34),
-    0 22px 48px -14px rgba(2, 6, 23, 0.56),
-    0 6px 18px -6px rgba(20, 184, 166, 0.14);
+/* Explicit self-contained dark accent block (only for intentional hero passes/buttons) */
+.surface-ink {
+  color-scheme: light;
+  background-color: #0F172A;
+  color: #FFFFFF;
 }
 
 @layer base {
-  html {
+  html,
+  body,
+  #root {
     color-scheme: light;
+    background-color: #F4F7FA;
+    color: #0F172A;
   }
 
   @media (prefers-reduced-motion: no-preference) {
@@ -128,8 +143,6 @@
   }
 
   body {
-    background-color: var(--ms-canvas);
-    color: #1E293B;
     font-family: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     margin: 0;
     padding: 0;
@@ -138,13 +151,48 @@
   }
 
   h1, h2, h3, h4, h5, h6 {
-    color: #0B1F3A;
+    color: #0F172A;
     font-family: "Plus Jakarta Sans", "Inter", sans-serif;
     letter-spacing: -0.015em;
   }
 
+  /* Native form controls always paired light bg + dark ink */
+  input,
+  select,
+  textarea {
+    color-scheme: light;
+    color: #0F172A;
+  }
+
+  select,
+  option {
+    background-color: #FFFFFF;
+    color: #0F172A;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #64748B;
+    opacity: 1;
+  }
+
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill,
+  select:-webkit-autofill {
+    -webkit-text-fill-color: #0F172A;
+    -webkit-box-shadow: 0 0 0px 1000px #F8FAFC inset;
+    transition: background-color 9999s ease-in-out 0s;
+  }
+
+  /* Light-first subtle scrollbars */
+  * {
+    scrollbar-color: #CBD5E1 #F1F5F9;
+  }
+
   :where(a:any-link, button, input, select, textarea, [tabindex]):focus-visible {
-    outline: 2px solid var(--brand-primary-hover);
+    outline: 2px solid #0F766E;
     outline-offset: 2px;
   }
 }
@@ -184,23 +232,23 @@ dialog::backdrop {
 @layer components {
   /* Buttons */
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-navy-900 hover:bg-navy-800 active:bg-navy-950 text-white font-semibold text-sm rounded-xl transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-[#0F766E] hover:bg-[#115E59] active:bg-[#134E4A] text-white font-semibold text-sm rounded-xl transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-clinical-50 hover:bg-clinical-100 text-clinical-700 font-semibold text-sm rounded-xl border border-clinical-100 transition-all disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-[#E6F4F1] hover:bg-[#CCFBF1] text-[#115E59] font-semibold text-sm rounded-xl border border-[#99F6E4] transition-all disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-teal {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm rounded-xl transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold text-sm rounded-xl transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-outline {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm rounded-xl border border-slate-300 transition-all shadow-xs disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-white hover:bg-[#F1F5F9] text-[#334155] font-semibold text-sm rounded-xl border border-[#CBD5E1] transition-all shadow-xs disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-sm rounded-xl border border-rose-200 transition-all disabled:opacity-50 disabled:cursor-not-allowed;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[40px] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#991B1B] font-semibold text-sm rounded-xl border border-[#FECACA] transition-all disabled:opacity-50 disabled:cursor-not-allowed;
   }
 
   .btn-sm {
@@ -226,49 +274,49 @@ dialog::backdrop {
 
   /* Form Controls (16px minimum on mobile inputs prevents iOS auto-zoom) */
   .med-input {
-    @apply w-full px-3.5 py-2.5 min-h-[44px] bg-white border border-slate-300 rounded-xl text-base sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:border-clinical-600 focus:ring-2 focus:ring-clinical-100 transition-colors;
+    @apply w-full px-3.5 py-2.5 min-h-[44px] bg-white border border-[#CBD5E1] rounded-xl text-base sm:text-sm text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#99F6E4]/60 transition-colors;
   }
 
   .med-select {
-    @apply w-full px-3.5 py-2.5 min-h-[44px] bg-white border border-slate-300 rounded-xl text-base sm:text-sm text-slate-900 focus:outline-none focus:border-clinical-600 focus:ring-2 focus:ring-clinical-100 transition-colors;
+    @apply w-full px-3.5 py-2.5 min-h-[44px] bg-white border border-[#CBD5E1] rounded-xl text-base sm:text-sm text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#99F6E4]/60 transition-colors;
   }
 
   .med-label {
-    @apply block text-xs font-semibold text-navy-900 mb-1.5;
+    @apply block text-xs font-semibold text-[#0F172A] mb-1.5;
   }
 
   /* High-trust spatial auth input with raised focus halo, soft inner glow & clean autofill */
   .auth-input {
-    @apply w-full px-3.5 py-2.5 min-h-[44px] bg-white/95 border border-slate-300/90 rounded-xl text-base sm:text-sm text-ink-primary placeholder-slate-400 transition-all duration-150;
+    @apply w-full px-3.5 py-2.5 min-h-[44px] bg-white border border-[#CBD5E1] rounded-xl text-base sm:text-sm text-[#0F172A] placeholder:text-[#64748B] transition-all duration-150;
     box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
   }
 
   .auth-input:hover:not(:focus) {
-    @apply border-slate-400/90;
+    @apply border-slate-400;
   }
 
   .auth-input:focus {
     outline: none;
-    border-color: var(--auth-accent, var(--brand-primary));
+    border-color: var(--auth-accent, #0F766E);
     background-color: #ffffff;
     box-shadow:
-      0 0 0 3px var(--auth-accent-ring, rgba(13, 148, 136, 0.16)),
-      inset 0 1px 3px var(--auth-accent-inner, rgba(13, 148, 136, 0.08));
+      0 0 0 3px var(--auth-accent-ring, rgba(15, 118, 110, 0.16)),
+      inset 0 1px 3px var(--auth-accent-inner, rgba(15, 118, 110, 0.08));
   }
 
   .auth-input:-webkit-autofill,
   .auth-input:-webkit-autofill:hover,
   .auth-input:-webkit-autofill:focus {
     -webkit-text-fill-color: #0f172a;
-    -webkit-box-shadow: 0 0 0px 1000px #f0fdfa inset, 0 0 0 3px var(--auth-accent-ring, rgba(13, 148, 136, 0.12));
+    -webkit-box-shadow: 0 0 0px 1000px #f0fdfa inset, 0 0 0 3px var(--auth-accent-ring, rgba(15, 118, 110, 0.12));
     transition: background-color 9999s ease-in-out 0s;
   }
 
-  /* Subtle architectural blueprint grid for spatial auth ambient pane */
+  /* Subtle architectural blueprint grid for spatial auth daylight ambient pane */
   .auth-arch-grid {
     background-image:
-      linear-gradient(to right, rgba(255, 255, 255, 0.055) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+      linear-gradient(to right, rgba(15, 23, 42, 0.045) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(15, 23, 42, 0.045) 1px, transparent 1px);
     background-size: 36px 36px;
   }
 
@@ -301,38 +349,39 @@ dialog::backdrop {
     font-variant-numeric: tabular-nums;
   }
 
-  /* Layered Glassmorphism & Precision Depth Surfaces */
+  /* Layered Glassmorphism & Precision Depth Surfaces (Clinical Daylight) */
   .surface-base {
-    background-color: var(--surface-base);
-    color: var(--ink-primary);
+    background-color: #F4F7FA;
+    color: #0F172A;
   }
 
   .surface-glass {
     background-color: var(--surface-glass-fallback);
-    border: 1px solid var(--surface-glass-edge-border);
-    border-top-color: var(--surface-glass-top-border);
+    color: #0F172A;
+    border: 1px solid #E2E8F0;
+    border-top-color: #FFFFFF;
     box-shadow: var(--surface-glass-inset), var(--shadow-contact-md);
   }
 
   @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .surface-glass {
-      background-color: var(--surface-glass);
-      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
-      backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+      background-color: var(--bg-glass);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(125%);
+      backdrop-filter: blur(var(--glass-blur)) saturate(125%);
     }
   }
 
-/* Keep glass-panel blur off nested inner panels inside mobile viewports */
-.surface-glass-dock {
-  background-color: var(--surface-glass-fallback);
-  border: 1px solid var(--surface-glass-edge-border);
-  border-top-color: var(--surface-glass-top-border);
-  box-shadow: var(--surface-glass-inset), var(--shadow-contact-md);
-  transition:
-    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 200ms ease;
-}
+  .surface-glass-dock {
+    background-color: var(--surface-glass-fallback);
+    color: #0F172A;
+    border: 1px solid #E2E8F0;
+    border-top-color: #FFFFFF;
+    box-shadow: var(--surface-glass-inset), var(--shadow-contact-md);
+    transition:
+      background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 200ms ease;
+  }
 
   .surface-glass-dock[data-scrolled="true"] {
     background-color: var(--surface-glass-strong);
@@ -341,9 +390,9 @@ dialog::backdrop {
 
   @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .surface-glass-dock {
-      background-color: var(--surface-glass);
-      -webkit-backdrop-filter: blur(var(--glass-blur-dock)) saturate(150%);
-      backdrop-filter: blur(var(--glass-blur-dock)) saturate(150%);
+      background-color: var(--bg-glass);
+      -webkit-backdrop-filter: blur(var(--glass-blur-dock)) saturate(130%);
+      backdrop-filter: blur(var(--glass-blur-dock)) saturate(130%);
     }
 
     .surface-glass-dock[data-scrolled="true"] {
@@ -353,27 +402,26 @@ dialog::backdrop {
 
   /* Higher-opacity frosted glass for overlays sitting over bright map tiles or hero gradients */
   .surface-glass-overlay {
-    background-color: rgba(255, 255, 255, 0.92);
-    border: 1px solid rgba(15, 23, 42, 0.1);
-    border-top-color: rgba(255, 255, 255, 0.98);
+    background-color: rgba(255, 255, 255, 0.96);
+    color: #0F172A;
+    border: 1px solid #E2E8F0;
+    border-top-color: #FFFFFF;
     box-shadow: var(--surface-glass-inset), var(--shadow-contact-lg);
   }
 
   @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .surface-glass-overlay {
-      background-color: rgba(255, 255, 255, 0.88);
-      -webkit-backdrop-filter: blur(10px) saturate(135%);
-      backdrop-filter: blur(10px) saturate(135%);
+      background-color: rgba(255, 255, 255, 0.92);
+      -webkit-backdrop-filter: blur(10px) saturate(125%);
+      backdrop-filter: blur(10px) saturate(125%);
     }
   }
 
   .surface-elevated {
-    background-color: var(--surface-elevated);
-    border: 1px solid rgba(15, 23, 42, 0.08);
-    border-top-color: rgba(255, 255, 255, 0.95);
-    box-shadow:
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.85),
-      var(--shadow-contact-md);
+    background-color: #FFFFFF;
+    color: #0F172A;
+    border: 1px solid #E2E8F0;
+    box-shadow: var(--shadow-card);
   }
 
   .specular-top-edge {
@@ -418,14 +466,11 @@ dialog::backdrop {
   }
 
   .glass-panel-navy {
-    background: linear-gradient(145deg, rgba(11, 31, 58, 0.94), rgba(16, 42, 76, 0.88));
-    -webkit-backdrop-filter: blur(14px);
-    backdrop-filter: blur(14px);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-top-color: rgba(255, 255, 255, 0.26);
-    box-shadow:
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.18),
-      var(--shadow-contact-lg);
+    background: linear-gradient(145deg, #FFFFFF 0%, #F1F5F9 55%, #E6F4F1 100%);
+    color: #0F172A;
+    border: 1px solid #E2E8F0;
+    border-top-color: #FFFFFF;
+    box-shadow: var(--surface-glass-inset), var(--shadow-contact-lg);
   }
 
   .med-depth-card {
@@ -821,18 +866,18 @@ dialog::backdrop {
 
 .ms-map-pin.is-selected .ms-map-pin-pill {
   transform: translateY(-4px) scale(1.14);
-  background: #0b1f3a;
-  color: #5eead4;
-  border-color: #0f766e;
+  background: #0F766E;
+  color: #FFFFFF;
+  border-color: #115E59;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 0 0 5px rgba(20, 184, 166, 0.26),
-    0 16px 30px -6px rgba(11, 31, 58, 0.42);
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 0 0 5px rgba(15, 118, 110, 0.22),
+    0 16px 30px -6px rgba(15, 23, 42, 0.30);
 }
 
 .ms-map-pin.is-selected .ms-map-pin-label {
-  background: #0b1f3a;
-  color: #ffffff;
+  background: #0F172A;
+  color: #FFFFFF;
   border-color: rgba(255, 255, 255, 0.16);
 }
 

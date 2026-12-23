@@ -30,7 +30,7 @@ const HOW_IT_WORKS_STEPS = [
     description:
       "Query by brand name, active generic chemical salt, or symptom to surface neighborhood stock immediately.",
     icon: Search,
-    badgeBg: "bg-navy-900 text-brand-300 border-navy-700",
+    badgeBg: "bg-[#0F766E] text-white border-[#115E59]",
     wellBg: "from-brand-50 to-white border-brand-200/80 text-brand-700",
   },
   {
@@ -39,7 +39,7 @@ const HOW_IT_WORKS_STEPS = [
     description:
       "Compare verified pharmacy status, unit counts, distance, and counter prices, then atomically lock your units with zero prepayment.",
     icon: ShieldCheck,
-    badgeBg: "bg-brand-600 text-white border-brand-500/60",
+    badgeBg: "bg-[#0F766E] text-white border-[#115E59]",
     wellBg: "from-emeraldTrust-50 to-white border-emeraldTrust-100 text-emeraldTrust-700",
   },
   {
@@ -341,7 +341,7 @@ export const Home: React.FC = () => {
                   className="p-4 h-full flex flex-col justify-between group block"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-brand-50 to-white text-brand-700 border border-brand-200/80 shadow-contact-sm flex items-center justify-center shrink-0 group-hover:bg-none group-hover:bg-navy-900 group-hover:text-brand-300 group-hover:border-navy-900 transition-colors">
+                    <span className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#E6F4F1] to-white text-[#0F766E] border border-[#99F6E4] shadow-contact-sm flex items-center justify-center shrink-0 group-hover:bg-none group-hover:bg-[#0F766E] group-hover:text-white group-hover:border-[#0F766E] transition-colors">
                       <Pill size={16} aria-hidden="true" />
                     </span>
                     <span className="text-[11px] font-bold text-ink-secondary tabular-nums bg-surface-base px-2.5 py-0.5 rounded-full border border-slate-200/70">
@@ -416,7 +416,7 @@ export const Home: React.FC = () => {
                             aria-label={
                               saved ? `Remove ${med.name} from saved` : `Save ${med.name}`
                             }
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-alert-coral hover:bg-alert-coral-bg transition-colors"
+                            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#991B1B] hover:bg-[#FEF2F2] transition-colors"
                           >
                             <Heart
                               size={16}

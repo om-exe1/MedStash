@@ -247,12 +247,12 @@ export const CounterHoldPass: React.FC<CounterHoldPassProps> = ({
             style={{ transformStyle: "preserve-3d" }}
             className="grid"
           >
-            {/* FRONT FACE — Holographic Ticket Pass */}
+            {/* FRONT FACE — Intentional Self-Contained Dark Holographic Ticket Pass (.surface-ink) */}
             <div
               aria-hidden={flipped}
               {...inertAttr(flipped)}
               onClick={handleCardSurfaceClick}
-              className={`col-start-1 row-start-1 flip-face relative rounded-3xl overflow-hidden bg-gradient-to-br from-[#0B1F3A] via-[#0F2A4A] to-[#08172B] text-white border border-white/15 border-t-white/30 cursor-pointer ${
+              className={`surface-ink col-start-1 row-start-1 flip-face relative rounded-3xl overflow-hidden bg-gradient-to-br from-[#0B1F3A] via-[#0F2A4A] to-[#08172B] text-white border border-white/15 border-t-white/30 cursor-pointer ${
                 isReadyAtCounter && !flatScanMode ? "holo-pass-ready-ring" : "shadow-contact-lg"
               } ${prefersReducedMotion && flipped ? "opacity-0 pointer-events-none" : ""}`}
             >
@@ -424,7 +424,7 @@ export const CounterHoldPass: React.FC<CounterHoldPassProps> = ({
                     aria-pressed={flatScanMode}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-xl text-xs font-semibold border transition-colors ${
                       flatScanMode
-                        ? "bg-brand-500 text-white border-brand-400"
+                        ? "bg-[#0F766E] text-white border-[#2DD4BF]"
                         : "bg-white/10 hover:bg-white/18 text-slate-200 border-white/15"
                     }`}
                   >

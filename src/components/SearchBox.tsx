@@ -111,7 +111,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
             Search medicines, generic salts, or symptoms
           </label>
           <SearchIcon
-            className="text-slate-400 ml-3 shrink-0"
+            className="text-[#64748B] ml-3 shrink-0"
             size={large ? 20 : 18}
             aria-hidden="true"
           />
@@ -139,7 +139,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
             aria-activedescendant={
               isOpen && selectedIndex >= 0 ? `${listboxId}-opt-${selectedIndex}` : undefined
             }
-            className="w-full px-3 py-2.5 text-base sm:text-sm text-navy-900 bg-transparent placeholder-slate-400 focus:outline-none"
+            className="w-full px-3 py-2.5 text-base sm:text-sm text-[#0F172A] bg-transparent placeholder:text-[#64748B] focus:outline-none"
           />
 
           {query && (
@@ -150,7 +150,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
                 setSelectedIndex(-1);
                 setIsOpen(false);
               }}
-              className="p-2 text-slate-400 hover:text-navy-900 rounded-xl mr-1 transition-colors"
+              className="p-2 text-[#64748B] hover:text-[#0F172A] rounded-xl mr-1 transition-colors"
               aria-label="Clear search query"
             >
               <X size={16} aria-hidden="true" />
@@ -176,13 +176,13 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
           aria-label="Medicine search suggestions"
           className="absolute top-full left-0 right-0 mt-2 bg-white border border-slate-200 rounded-2xl shadow-elevated z-50 overflow-hidden divide-y divide-slate-100"
         >
-          <div className="px-4 py-2.5 bg-surface-canvas flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+          <div className="px-4 py-2.5 bg-[#F8FAFC] flex items-center justify-between text-[11px] font-bold text-[#64748B] uppercase tracking-wider">
             <span>
               {isQueryEmpty
                 ? "Frequent Medications"
                 : `Catalog Matches (${allMatches.length})`}
             </span>
-            <span className="text-[11px] text-slate-400 lowercase font-medium">
+            <span className="text-[11px] text-[#64748B] lowercase font-medium">
               {isQueryEmpty ? `${medicines.length} listed` : "arrow keys to navigate"}
             </span>
           </div>

@@ -60,15 +60,15 @@ export type MagneticButtonProps =
 
 const VARIANT_CLASSES: Record<MagneticButtonVariant, string> = {
   primary:
-    "bg-navy-900 hover:bg-navy-800 active:bg-navy-950 text-white border border-navy-800/80 shadow-tactile specular-top-edge",
+    "bg-[#0F766E] hover:bg-[#115E59] active:bg-[#134E4A] text-white border border-[#115E59]/80 shadow-tactile specular-top-edge",
   emerald:
-    "bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white border border-brand-500/40 shadow-tactile specular-top-edge",
+    "bg-[#0F766E] hover:bg-[#115E59] active:bg-[#134E4A] text-white border border-[#0D9488]/60 shadow-tactile specular-top-edge",
   secondary:
-    "bg-brand-50 hover:bg-brand-100 text-brand-800 border border-brand-200/80 shadow-contact-sm specular-top-edge",
+    "bg-[#E6F4F1] hover:bg-[#CCFBF1] text-[#115E59] border border-[#99F6E4] shadow-contact-sm specular-top-edge",
   outline:
-    "bg-white hover:bg-slate-50 text-ink-secondary border border-slate-300/90 shadow-contact-sm specular-top-edge",
+    "bg-white hover:bg-[#F1F5F9] text-[#334155] border border-[#CBD5E1] shadow-contact-sm specular-top-edge",
   danger:
-    "bg-alert-coral-bg hover:bg-rose-100 text-alert-coral-ink border border-alert-coral-border shadow-contact-sm",
+    "bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#991B1B] border border-[#FECACA] shadow-contact-sm",
   unstyled: "",
 };
 

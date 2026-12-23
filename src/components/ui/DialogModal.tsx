@@ -73,7 +73,7 @@ export const DialogModal: React.FC<DialogModalProps> = ({
             if (!closeDisabled) onClose();
           }}
           disabled={closeDisabled}
-          className="absolute top-4 right-4 p-2 min-w-[36px] min-h-[36px] inline-flex items-center justify-center text-slate-400 hover:text-navy-900 rounded-xl hover:bg-slate-100 transition-colors disabled:opacity-40"
+          className="absolute top-4 right-4 p-2 min-w-[36px] min-h-[36px] inline-flex items-center justify-center text-[#64748B] hover:text-[#0F172A] rounded-xl hover:bg-[#F1F5F9] transition-colors disabled:opacity-40"
           aria-label={closeLabel}
         >
           <X size={18} aria-hidden="true" />

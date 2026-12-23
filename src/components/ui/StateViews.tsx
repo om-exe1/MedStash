@@ -19,12 +19,12 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   <div
     className={`bg-white border border-slate-200 rounded-2xl p-8 sm:p-10 text-center space-y-3 shadow-card ${className}`}
   >
-    <div className="w-12 h-12 rounded-2xl bg-surface-subtle text-navy-700 flex items-center justify-center mx-auto">
+    <div className="w-12 h-12 rounded-2xl bg-[#F1F5F9] border border-[#E2E8F0] text-[#0F766E] flex items-center justify-center mx-auto">
       {icon}
     </div>
     <div className="space-y-1 max-w-md mx-auto">
-      <h3 className="text-base font-bold text-navy-900">{title}</h3>
-      <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{description}</p>
+      <h3 className="text-base font-bold text-[#0F172A]">{title}</h3>
+      <p className="text-xs sm:text-sm text-[#475569] leading-relaxed">{description}</p>
     </div>
     {action && <div className="pt-2 flex items-center justify-center gap-2 flex-wrap">{action}</div>}
   </div>
@@ -102,16 +102,16 @@ export const CardSkeletonGrid: React.FC<{
         <div
           role="status"
           aria-live="polite"
-          className="surface-elevated rounded-2xl px-4 py-3 flex items-center gap-2.5 text-xs text-ink-secondary border-brand-200/80 bg-brand-50/60"
+          className="surface-elevated rounded-2xl px-4 py-3 flex items-center gap-2.5 text-xs text-[#334155] border-[#99F6E4] bg-[#E6F4F1]"
         >
-          <span className="w-7 h-7 rounded-xl bg-white border border-brand-200/80 text-brand-700 flex items-center justify-center shrink-0">
+          <span className="w-7 h-7 rounded-xl bg-white border border-[#99F6E4] text-[#0F766E] flex items-center justify-center shrink-0">
             <Server size={14} aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <strong className="text-navy-900 font-semibold block">
+            <strong className="text-[#0F172A] font-semibold block">
               Waking up the live pharmacy server…
             </strong>
-            <span className="text-[11px] text-ink-muted">
+            <span className="text-[11px] text-[#475569]">
               Cold starts can take a few extra seconds. Results will appear automatically.
             </span>
           </div>

@@ -69,8 +69,8 @@ const ProtectedRoute: React.FC<{
       <main id="main-content" className="max-w-3xl mx-auto px-4 py-16">
         <div className="med-card text-center py-12 space-y-3">
           <RefreshCw size={24} className="text-clinical-600 mx-auto animate-spin" aria-hidden="true" />
-          <p className="text-sm font-semibold text-navy-900">Verifying your authenticated session...</p>
-          <p className="text-xs text-slate-500">Checking secure session cookie with MedStash API.</p>
+          <p className="text-sm font-semibold text-[#0F172A]">Verifying your authenticated session...</p>
+          <p className="text-xs text-[#64748B]">Checking secure session cookie with MedStash API.</p>
         </div>
       </main>
     );
@@ -117,12 +117,12 @@ function ConnectionBanner() {
 
 function Footer() {
   return (
-    <footer className="bg-navy-950 text-slate-300 mt-16 border-t border-navy-800">
+    <footer className="bg-white text-[#334155] mt-16 border-t border-[#E2E8F0]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
           <div className="lg:col-span-2 space-y-4">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-navy-800 border border-navy-700 text-teal-400 flex items-center justify-center">
+              <div className="w-8 h-8 rounded-xl bg-[#0F766E] text-white flex items-center justify-center shadow-sm">
                 <svg
                   aria-hidden="true"
                   viewBox="0 0 24 24"
@@ -136,52 +136,52 @@ function Footer() {
                 </svg>
               </div>
               <div>
-                <span className="font-extrabold text-lg text-white tracking-tight">
-                  Med<span className="text-teal-400">Stash</span>
+                <span className="font-extrabold text-lg text-[#0F172A] tracking-tight">
+                  Med<span className="text-[#0F766E]">Stash</span>
                 </span>
-                <span className="block text-[10px] uppercase tracking-widest text-slate-400 font-semibold">
+                <span className="block text-[10px] uppercase tracking-widest text-[#64748B] font-semibold">
                   Clinical Stock Visibility
                 </span>
               </div>
             </div>
-            <p className="text-slate-400 max-w-md text-xs sm:text-sm leading-relaxed">
+            <p className="text-[#475569] max-w-md text-xs sm:text-sm leading-relaxed">
               Real-time neighborhood pharmacy stock discovery, transparent counter price comparison, and 24-hour pickup holds built on verified store inventories and OpenStreetMap location services.
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-teal-300 bg-navy-900 px-3 py-1 rounded-full border border-navy-700">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#115E59] bg-[#E6F4F1] px-3 py-1 rounded-full border border-[#99F6E4]">
                 <ShieldCheck size={13} aria-hidden="true" /> Zero Prepayment Hold
               </span>
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-clinical-100 bg-navy-900 px-3 py-1 rounded-full border border-navy-700">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E40AF] bg-[#EFF6FF] px-3 py-1 rounded-full border border-[#BFDBFE]">
                 <MapPin size={13} aria-hidden="true" /> OpenStreetMap Directory
               </span>
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300 bg-navy-900 px-3 py-1 rounded-full border border-navy-700">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#065F46] bg-[#ECFDF5] px-3 py-1 rounded-full border border-[#A7F3D0]">
                 <Activity size={13} aria-hidden="true" /> Live API Auth
               </span>
             </div>
           </div>
 
           <div className="space-y-3">
-            <h2 className="font-bold text-white text-xs uppercase tracking-wider">
+            <h2 className="font-bold text-[#0F172A] text-xs uppercase tracking-wider">
               Patient Access
             </h2>
             <ul className="space-y-2 text-sm">
               <li>
-                <Link to="/" className="text-slate-300 hover:text-teal-300 transition-colors">
+                <Link to="/" className="text-[#475569] hover:text-[#0F766E] transition-colors">
                   Home Overview
                 </Link>
               </li>
               <li>
-                <Link to="/search" className="text-slate-300 hover:text-teal-300 transition-colors">
+                <Link to="/search" className="text-[#475569] hover:text-[#0F766E] transition-colors">
                   Find Medicine &amp; Compare
                 </Link>
               </li>
               <li>
-                <Link to="/map" className="text-slate-300 hover:text-teal-300 transition-colors">
+                <Link to="/map" className="text-[#475569] hover:text-[#0F766E] transition-colors">
                   Interactive Pharmacy Map
                 </Link>
               </li>
               <li>
-                <Link to="/dashboard" className="text-slate-300 hover:text-teal-300 transition-colors">
+                <Link to="/dashboard" className="text-[#475569] hover:text-[#0F766E] transition-colors">
                   Patient Pickup Dashboard
                 </Link>
               </li>
@@ -189,14 +189,14 @@ function Footer() {
           </div>
 
           <div className="space-y-3">
-            <h2 className="font-bold text-white text-xs uppercase tracking-wider">
+            <h2 className="font-bold text-[#0F172A] text-xs uppercase tracking-wider">
               Pharmacy Partners
             </h2>
             <ul className="space-y-2 text-sm">
               <li>
                 <Link
                   to="/pharmacy-dashboard"
-                  className="text-slate-300 hover:text-teal-300 transition-colors"
+                  className="text-[#475569] hover:text-[#0F766E] transition-colors"
                 >
                   Store Inventory Portal
                 </Link>
@@ -204,13 +204,13 @@ function Footer() {
               <li>
                 <Link
                   to="/login?role=pharmacy_owner"
-                  className="text-slate-300 hover:text-teal-300 transition-colors"
+                  className="text-[#475569] hover:text-[#0F766E] transition-colors"
                 >
                   Partner Pharmacy Sign In
                 </Link>
               </li>
               <li>
-                <Link to="/login" className="text-slate-300 hover:text-teal-300 transition-colors">
+                <Link to="/login" className="text-[#475569] hover:text-[#0F766E] transition-colors">
                   Create Patient or Store Account
                 </Link>
               </li>
@@ -218,11 +218,11 @@ function Footer() {
           </div>
         </div>
 
-        <div className="border-t border-navy-800 mt-10 pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 gap-3">
+        <div className="border-t border-[#E2E8F0] mt-10 pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-[#64748B] gap-3">
           <span>
             &copy; {new Date().getFullYear()} MedStash Health Tech. Prescription medications require valid Rx verification at pickup.
           </span>
-          <span className="text-slate-500">React · TypeScript · FastAPI</span>
+          <span className="text-[#64748B] font-medium">React · TypeScript · FastAPI</span>
         </div>
       </div>
     </footer>
@@ -233,10 +233,10 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <AppProvider>
-        <div className="min-h-screen flex flex-col bg-surface-base text-slate-800">
+        <div className="min-h-screen flex flex-col bg-[#F4F7FA] text-[#0F172A]">
           <a
             href="#main-content"
-            className="visually-hidden fixed top-3 left-3 z-[1200] px-4 py-2 bg-navy-900 text-white font-semibold text-sm rounded-xl shadow-contact-lg"
+            className="visually-hidden fixed top-3 left-3 z-[1200] px-4 py-2 bg-[#0F766E] text-white font-semibold text-sm rounded-xl shadow-contact-lg"
           >
             Skip to main content
           </a>

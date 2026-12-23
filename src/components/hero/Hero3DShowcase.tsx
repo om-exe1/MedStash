@@ -133,25 +133,25 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({
       onPointerLeave={handlePointerLeave}
       className="relative"
     >
-      {/* Main Dark Clinical Glass 3D Stage */}
-      <div className="glass-panel-navy text-white rounded-3xl p-4 sm:p-5 relative overflow-hidden flex flex-col justify-between min-h-[370px] sm:min-h-[400px]">
-        {/* Soft Studio Ambient Lighting */}
+      {/* Main Clinical Daylight Glass 3D Stage */}
+      <div className="glass-panel-navy text-[#0F172A] rounded-3xl p-4 sm:p-5 relative overflow-hidden flex flex-col justify-between min-h-[370px] sm:min-h-[400px]">
+        {/* Soft Daylight Studio Ambient Lighting */}
         <div
           aria-hidden="true"
-          className="absolute -top-20 -left-16 w-60 h-60 rounded-full bg-brand-400/18 blur-3xl pointer-events-none"
+          className="absolute -top-20 -left-16 w-60 h-60 rounded-full bg-[#99F6E4]/35 blur-3xl pointer-events-none"
         />
         <div
           aria-hidden="true"
-          className="absolute -bottom-24 -right-12 w-56 h-56 rounded-full bg-clinical-400/18 blur-3xl pointer-events-none"
+          className="absolute -bottom-24 -right-12 w-56 h-56 rounded-full bg-[#BFDBFE]/35 blur-3xl pointer-events-none"
         />
 
         {/* Top HUD Header */}
-        <div className="relative z-10 flex items-center justify-between gap-2 pb-2.5 border-b border-white/10">
+        <div className="relative z-10 flex items-center justify-between gap-2 pb-2.5 border-b border-[#E2E8F0]">
           <div>
-            <span className="text-[10px] font-bold text-brand-300 uppercase tracking-widest block">
+            <span className="text-[10px] font-bold text-[#0F766E] uppercase tracking-widest block">
               Clinical Stock Core
             </span>
-            <span className="text-sm font-bold text-white">Neighborhood Availability</span>
+            <span className="text-sm font-bold text-[#0F172A]">Neighborhood Availability</span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -161,7 +161,7 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({
                 onClick={() => setPaused((p) => !p)}
                 aria-label={paused ? "Play 3D motion" : "Pause 3D motion"}
                 title={paused ? "Resume 3D animation" : "Pause 3D animation"}
-                className="p-2 min-w-[34px] min-h-[34px] inline-flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 border border-white/15 transition-colors"
+                className="p-2 min-w-[34px] min-h-[34px] inline-flex items-center justify-center rounded-xl bg-white hover:bg-[#F1F5F9] text-[#334155] border border-[#CBD5E1] transition-colors shadow-xs"
               >
                 {paused ? (
                   <Play size={13} aria-hidden="true" />
@@ -174,8 +174,8 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({
             <span
               className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
                 backendConnected
-                  ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/30"
-                  : "bg-rose-500/15 text-rose-300 border-rose-400/30"
+                  ? "bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]"
+                  : "bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]"
               }`}
             >
               <Activity size={12} aria-hidden="true" />
@@ -208,8 +208,8 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {loadingMedicines && previewMedicines.length === 0 ? (
               <>
-                <div className="h-14 rounded-xl bg-white/10 animate-pulse border border-white/10" />
-                <div className="h-14 rounded-xl bg-white/10 animate-pulse border border-white/10" />
+                <div className="h-14 rounded-xl bg-[#E2E8F0] animate-pulse border border-[#CBD5E1]" />
+                <div className="h-14 rounded-xl bg-[#E2E8F0] animate-pulse border border-[#CBD5E1]" />
               </>
             ) : previewMedicines.length > 0 ? (
               previewMedicines.map((med) => {
@@ -229,47 +229,47 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({
                     key={med.id}
                     type="button"
                     onClick={() => navigate(`/medicine/${med.id}`)}
-                    className="text-left bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 border-t-white/25 rounded-xl p-2.5 flex items-center justify-between gap-2 transition-colors group"
+                    className="text-left bg-white hover:bg-[#F8FAFC] border border-[#E2E8F0] hover:border-[#99F6E4] rounded-xl p-2.5 flex items-center justify-between gap-2 transition-colors group shadow-xs"
                   >
                     <div className="min-w-0">
-                      <strong className="text-xs font-bold text-white block truncate group-hover:text-brand-300 transition-colors">
+                      <strong className="text-xs font-bold text-[#0F172A] block truncate group-hover:text-[#0F766E] transition-colors">
                         {med.name}
                       </strong>
-                      <span className="text-[10px] text-slate-300 block truncate">
+                      <span className="text-[10px] text-[#475569] block truncate">
                         {stocked ? stocked.name : med.generic}
                       </span>
                     </div>
-                    <span className="text-xs font-extrabold text-brand-300 tabular-nums shrink-0 bg-navy-950/60 px-2 py-1 rounded-lg border border-white/10">
+                    <span className="text-xs font-extrabold text-[#115E59] tabular-nums shrink-0 bg-[#E6F4F1] px-2 py-1 rounded-lg border border-[#99F6E4]">
                       ₹{displayPrice}
                     </span>
                   </button>
                 );
               })
             ) : (
-              <div className="sm:col-span-2 bg-white/[0.08] border border-white/15 rounded-xl p-2.5 text-xs text-slate-300 text-center">
+              <div className="sm:col-span-2 bg-white border border-[#E2E8F0] rounded-xl p-2.5 text-xs text-[#475569] text-center">
                 Connect to MedStash backend to view real-time inventory.
               </div>
             )}
           </div>
 
           <div className="grid grid-cols-3 gap-2 text-center">
-            <div className="bg-navy-950/55 border border-white/10 rounded-xl py-1.5 px-2">
-              <span className="text-sm sm:text-base font-extrabold text-white tabular-nums block leading-tight">
+            <div className="bg-white border border-[#E2E8F0] rounded-xl py-1.5 px-2 shadow-xs">
+              <span className="text-sm sm:text-base font-extrabold text-[#0F172A] tabular-nums block leading-tight">
                 {pharmacies.length}
               </span>
-              <span className="text-[10px] text-slate-300 font-medium">Listed Stores</span>
+              <span className="text-[10px] text-[#475569] font-medium">Listed Stores</span>
             </div>
-            <div className="bg-navy-950/55 border border-white/10 rounded-xl py-1.5 px-2">
-              <span className="text-sm sm:text-base font-extrabold text-brand-300 tabular-nums block leading-tight">
+            <div className="bg-white border border-[#E2E8F0] rounded-xl py-1.5 px-2 shadow-xs">
+              <span className="text-sm sm:text-base font-extrabold text-[#0F766E] tabular-nums block leading-tight">
                 {verifiedStoresCount}
               </span>
-              <span className="text-[10px] text-slate-300 font-medium">Verified</span>
+              <span className="text-[10px] text-[#475569] font-medium">Verified</span>
             </div>
-            <div className="bg-navy-950/55 border border-white/10 rounded-xl py-1.5 px-2">
-              <span className="text-sm sm:text-base font-extrabold text-white tabular-nums block leading-tight">
+            <div className="bg-white border border-[#E2E8F0] rounded-xl py-1.5 px-2 shadow-xs">
+              <span className="text-sm sm:text-base font-extrabold text-[#0F172A] tabular-nums block leading-tight">
                 {medicines.length}
               </span>
-              <span className="text-[10px] text-slate-300 font-medium">Catalog Items</span>
+              <span className="text-[10px] text-[#475569] font-medium">Catalog Items</span>
             </div>
           </div>
         </div>

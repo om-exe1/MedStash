@@ -389,7 +389,7 @@ export const Dashboard: React.FC = () => {
 
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-3 bg-white/90 border border-slate-200/90 rounded-2xl px-4 py-2 text-xs shadow-contact-sm">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-navy-900 to-brand-900 text-brand-300 font-extrabold flex items-center justify-center text-xs shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-[#0F766E] text-white font-extrabold flex items-center justify-center text-xs shrink-0">
               {currentUser.name.slice(0, 2).toUpperCase()}
             </div>
             <div className="min-w-0">
@@ -483,7 +483,7 @@ export const Dashboard: React.FC = () => {
       <div
         role="tablist"
         aria-label="Patient dashboard sections"
-        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-slate-900/[0.045] border border-slate-200/80"
+        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[#F1F5F9] border border-[#E2E8F0]"
       >
         {(
           [
@@ -523,14 +523,18 @@ export const Dashboard: React.FC = () => {
                   layoutId="dashboard-tab-pill"
                   transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
                   aria-hidden="true"
-                  className="absolute inset-0 rounded-xl bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm specular-top-edge"
+                  className="absolute inset-0 rounded-xl bg-[#0F766E] shadow-contact-sm specular-top-edge"
                 />
               )}
               <span className="relative z-10 inline-flex items-center gap-2">
                 <Icon size={15} aria-hidden="true" />
                 <span>{tab.label}</span>
                 {"badge" in tab && tab.badge > 0 && (
-                  <span className="px-1.5 py-0.5 bg-brand-500 text-white text-[11px] font-bold rounded-full tabular-nums leading-none">
+                  <span
+                    className={`px-1.5 py-0.5 text-[11px] font-bold rounded-full tabular-nums leading-none ${
+                      active ? "bg-white text-[#0F766E]" : "bg-[#0F766E] text-white"
+                    }`}
+                  >
                     {tab.badge}
                   </span>
                 )}
@@ -770,7 +774,7 @@ export const Dashboard: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => toggleSaveMedicine(med.id)}
-                          className="text-slate-400 hover:text-alert-coral hover:bg-alert-coral-bg p-1.5 rounded-lg transition-colors"
+                          className="text-[#64748B] hover:text-[#991B1B] hover:bg-[#FEF2F2] p-1.5 rounded-lg transition-colors"
                           aria-label={`Remove ${med.name} from saved medicines`}
                         >
                           <Trash2 size={15} aria-hidden="true" />
@@ -872,7 +876,7 @@ export const Dashboard: React.FC = () => {
                   onChange={(e) =>
                     setNotifFilter(e.target.value as "all" | "availability_alert")
                   }
-                  className="px-2.5 py-1.5 bg-surface-base border border-slate-300 rounded-xl text-xs font-semibold text-navy-900 focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+                  className="px-2.5 py-1.5 bg-white border border-[#CBD5E1] rounded-xl text-xs font-semibold text-[#0F172A] focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#99F6E4]/60"
                 >
                   <option value="all">All Notifications</option>
                   <option value="availability_alert">Availability Alerts Only</option>

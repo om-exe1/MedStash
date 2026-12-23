@@ -128,14 +128,14 @@ export const MedicineDetails: React.FC = () => {
         >
           <ArrowLeft size={13} aria-hidden="true" /> Back to Search
         </Link>
-        <ChevronRight size={12} aria-hidden="true" className="text-slate-400" />
+        <ChevronRight size={12} aria-hidden="true" className="text-[#64748B]" />
         <Link
           to={`/search?category=${encodeURIComponent(medicine.category)}`}
-          className="hover:text-navy-900 font-medium transition-colors"
+          className="hover:text-[#0F172A] font-medium transition-colors"
         >
           {medicine.category}
         </Link>
-        <ChevronRight size={12} aria-hidden="true" className="text-slate-400" />
+        <ChevronRight size={12} aria-hidden="true" className="text-[#64748B]" />
         <span className="font-bold text-navy-900" aria-current="page">
           {medicine.name}
         </span>
@@ -145,7 +145,7 @@ export const MedicineDetails: React.FC = () => {
       <section className="surface-glass rounded-3xl p-6 sm:p-8 space-y-6">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
           <div className="flex items-start gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-navy-900 to-brand-900 text-brand-300 border border-white/15 specular-top-edge flex items-center justify-center shrink-0 shadow-contact-sm">
+            <div className="w-14 h-14 rounded-2xl bg-[#0F766E] text-white border border-[#115E59]/30 specular-top-edge flex items-center justify-center shrink-0 shadow-contact-sm">
               <Pill size={26} aria-hidden="true" />
             </div>
 

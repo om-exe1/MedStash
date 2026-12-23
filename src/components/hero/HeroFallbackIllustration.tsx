@@ -42,11 +42,11 @@ export const HeroFallbackIllustration: React.FC<HeroFallbackIllustrationProps> =
       >
         {/* Concentric Orbital Rings */}
         <div
-          className="absolute w-48 h-48 sm:w-56 sm:h-56 rounded-full border border-brand-300/35"
+          className="absolute w-48 h-48 sm:w-56 sm:h-56 rounded-full border border-[#0F766E]/35"
           style={{ transform: "rotateX(68deg) rotateZ(18deg)" }}
         />
         <div
-          className="absolute w-56 h-56 sm:w-64 sm:h-64 rounded-full border border-slate-300/20"
+          className="absolute w-56 h-56 sm:w-64 sm:h-64 rounded-full border border-[#64748B]/25"
           style={{ transform: "rotateX(70deg) rotateZ(-22deg)" }}
         />
 
@@ -62,7 +62,7 @@ export const HeroFallbackIllustration: React.FC<HeroFallbackIllustrationProps> =
 
         {/* Layered Glass Backplane Card */}
         <div
-          className="absolute w-32 h-24 rounded-2xl border border-white/15 bg-white/[0.06] shadow-contact-md"
+          className="absolute w-32 h-24 rounded-2xl border border-[#CBD5E1] bg-white/75 shadow-contact-md"
           style={{
             transform: "translate3d(-34px, -22px, -18px) rotate(-10deg)",
           }}
@@ -98,13 +98,13 @@ export const HeroFallbackIllustration: React.FC<HeroFallbackIllustrationProps> =
 
           {/* Floating Pharmacy Cross Ring Emblem */}
           <div
-            className="absolute -right-7 -top-2 w-11 h-11 rounded-full border border-white/30 bg-navy-900/75 shadow-contact-md flex items-center justify-center"
+            className="absolute -right-7 -top-2 w-11 h-11 rounded-full border border-[#99F6E4] bg-white shadow-contact-md flex items-center justify-center"
             style={{ transform: "translateZ(24px)" }}
           >
             <svg
               aria-hidden="true"
               viewBox="0 0 24 24"
-              className="w-5 h-5 text-brand-400"
+              className="w-5 h-5 text-[#0F766E]"
               fill="none"
               stroke="currentColor"
               strokeWidth="3"
@@ -117,18 +117,18 @@ export const HeroFallbackIllustration: React.FC<HeroFallbackIllustrationProps> =
 
         {/* Floating Layered Glass Chips */}
         <div
-          className="absolute top-5 -left-3 sm:-left-5 px-2.5 py-1.5 rounded-xl bg-white/12 border border-white/25 border-t-white/40 text-[10px] font-semibold text-brand-100 flex items-center gap-1.5 shadow-contact-md"
+          className="absolute top-5 -left-3 sm:-left-5 px-2.5 py-1.5 rounded-xl bg-white border border-[#99F6E4] text-[10px] font-bold text-[#115E59] flex items-center gap-1.5 shadow-contact-md"
           style={{ transform: "translateZ(36px)" }}
         >
-          <ShieldCheck size={12} className="text-brand-300" aria-hidden="true" />
+          <ShieldCheck size={12} className="text-[#0F766E]" aria-hidden="true" />
           <span>Verified</span>
         </div>
 
         <div
-          className="absolute bottom-6 -right-2 sm:-right-4 px-2.5 py-1.5 rounded-xl bg-white/12 border border-white/25 border-t-white/40 text-[10px] font-semibold text-white flex items-center gap-1.5 shadow-contact-md"
+          className="absolute bottom-6 -right-2 sm:-right-4 px-2.5 py-1.5 rounded-xl bg-white border border-[#CBD5E1] text-[10px] font-bold text-[#0F172A] flex items-center gap-1.5 shadow-contact-md"
           style={{ transform: "translateZ(40px)" }}
         >
-          <MapPin size={11} className="text-emeraldTrust-500" aria-hidden="true" />
+          <MapPin size={11} className="text-[#065F46]" aria-hidden="true" />
           <span>Nearby</span>
         </div>
 

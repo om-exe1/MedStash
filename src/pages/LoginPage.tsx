@@ -56,7 +56,7 @@ const VALUE_CARDS = [
     icon: MapPin,
     title: "Live neighborhood stock",
     detail: "Verified unit counts near your GPS",
-    accent: "text-brand-300 bg-brand-500/15 border-brand-400/25",
+    accent: "text-[#115E59] bg-[#E6F4F1] border-[#99F6E4]",
     position: "lg:self-start lg:mr-6",
     factorX: 10,
     factorY: 8,
@@ -66,7 +66,7 @@ const VALUE_CARDS = [
     icon: Clock,
     title: "Atomic counter holds",
     detail: "Lock stock before leaving home — pay on pickup",
-    accent: "text-amber-200 bg-amber-400/15 border-amber-300/25",
+    accent: "text-[#92400E] bg-[#FFFBEB] border-[#FDE68A]",
     position: "lg:self-end lg:ml-6",
     factorX: -12,
     factorY: 10,
@@ -76,7 +76,7 @@ const VALUE_CARDS = [
     icon: Search,
     title: "Generic salt lookup",
     detail: "Compare exact chemical molecules side by side",
-    accent: "text-sky-200 bg-sky-400/15 border-sky-300/25",
+    accent: "text-[#1E40AF] bg-[#EFF6FF] border-[#BFDBFE]",
     position: "lg:self-start lg:mr-10",
     factorX: 8,
     factorY: -9,
@@ -307,23 +307,23 @@ export const LoginPage: React.FC = () => {
       className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 lg:py-12"
     >
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch">
-        {/* Left Spatial Ambient Pane (Desktop) */}
-        <aside className="hidden lg:flex lg:col-span-5 relative overflow-hidden rounded-3xl p-8 flex-col justify-between text-white border border-navy-800/90 shadow-contact-lg bg-gradient-to-br from-navy-900 via-[#0d2544] to-navy-950">
+        {/* Left Spatial Ambient Pane (Desktop — Clinical Daylight) */}
+        <aside className="hidden lg:flex lg:col-span-5 relative overflow-hidden rounded-3xl p-8 flex-col justify-between text-[#0F172A] border border-[#CBD5E1] shadow-card bg-gradient-to-br from-[#E6F4F1] via-[#F4F7FA] to-[#FFFFFF]">
           {/* Architectural Mesh & Radial Gradient Backdrop */}
-          <div aria-hidden="true" className="absolute inset-0 auth-arch-grid opacity-70 pointer-events-none" />
+          <div aria-hidden="true" className="absolute inset-0 auth-arch-grid opacity-80 pointer-events-none" />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -top-24 -left-20 w-72 h-72 rounded-full bg-brand-500/20 blur-3xl"
+            className="pointer-events-none absolute -top-24 -left-20 w-72 h-72 rounded-full bg-[#99F6E4]/40 blur-3xl"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute -bottom-24 -right-16 w-72 h-72 rounded-full bg-clinical-500/20 blur-3xl"
+            className="pointer-events-none absolute -bottom-24 -right-16 w-72 h-72 rounded-full bg-[#BFDBFE]/45 blur-3xl"
           />
 
           {/* Subtle Brand Mark & Calm Heading */}
           <div className="relative z-10 space-y-5">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/20 text-brand-300 flex items-center justify-center shadow-contact-sm specular-top-edge">
+              <div className="w-9 h-9 rounded-xl bg-[#0F766E] text-white flex items-center justify-center shadow-contact-sm specular-top-edge">
                 <svg
                   aria-hidden="true"
                   viewBox="0 0 24 24"
@@ -336,19 +336,19 @@ export const LoginPage: React.FC = () => {
                   <path d="M12 5v14M5 12h14" />
                 </svg>
               </div>
-              <span className="font-extrabold text-xl tracking-tight">
-                Med<span className="text-brand-400">Stash</span>
+              <span className="font-extrabold text-xl tracking-tight text-[#0F172A]">
+                Med<span className="text-[#0F766E]">Stash</span>
               </span>
             </div>
 
             <div className="space-y-2">
-              <span className="text-[11px] font-bold uppercase tracking-widest text-brand-300 block">
+              <span className="text-[11px] font-bold uppercase tracking-widest text-[#0F766E] block">
                 High-Trust Access
               </span>
-              <h2 className="text-2xl font-extrabold text-white leading-snug tracking-tight">
+              <h2 className="text-2xl font-extrabold text-[#0F172A] leading-snug tracking-tight">
                 Verified stock discovery for patients &amp; pharmacies.
               </h2>
-              <p className="text-xs text-slate-300/90 leading-relaxed max-w-xs">
+              <p className="text-xs text-[#334155] leading-relaxed max-w-xs">
                 One calm, encrypted portal connecting neighborhood counters and patient pickup holds.
               </p>
             </div>
@@ -378,13 +378,13 @@ export const LoginPage: React.FC = () => {
           </div>
 
           {/* Concise Security Trust Footer */}
-          <div className="relative z-10 pt-5 border-t border-white/10 space-y-2 text-[11px] text-slate-300">
+          <div className="relative z-10 pt-5 border-t border-[#CBD5E1] space-y-2 text-[11px] text-[#334155]">
             <div className="flex items-center gap-2">
-              <CheckCircle2 size={13} className="text-brand-400 shrink-0" aria-hidden="true" />
+              <CheckCircle2 size={13} className="text-[#0F766E] shrink-0" aria-hidden="true" />
               <span>HttpOnly cookie sessions with server-side JWT verification</span>
             </div>
-            <div className="flex items-center gap-2 text-slate-400">
-              <ShieldCheck size={13} className="text-brand-400 shrink-0" aria-hidden="true" />
+            <div className="flex items-center gap-2 text-[#475569]">
+              <ShieldCheck size={13} className="text-[#0F766E] shrink-0" aria-hidden="true" />
               <span>Bcrypt hashing &amp; zero browser storage of bearer tokens</span>
             </div>
           </div>
@@ -453,7 +453,7 @@ export const LoginPage: React.FC = () => {
               <div
                 role="group"
                 aria-label="Authentication mode"
-                className="relative grid grid-cols-2 p-1 bg-slate-900/[0.045] border border-slate-200/80 rounded-xl text-xs font-bold"
+                className="relative grid grid-cols-2 p-1 bg-[#F1F5F9] border border-[#E2E8F0] rounded-xl text-xs font-bold"
               >
                 {(
                   [
@@ -482,8 +482,8 @@ export const LoginPage: React.FC = () => {
                           aria-hidden="true"
                           className={`absolute inset-0 rounded-lg shadow-contact-sm specular-top-edge transition-colors ${
                             isPharmacyAccent
-                              ? "bg-gradient-to-b from-clinical-600 to-clinical-700"
-                              : "bg-gradient-to-b from-navy-800 to-navy-900"
+                              ? "bg-[#1E40AF]"
+                              : "bg-[#0F766E]"
                           }`}
                         />
                       )}
@@ -575,7 +575,7 @@ export const LoginPage: React.FC = () => {
                                       className={`absolute inset-0 rounded-lg shadow-contact-sm specular-top-edge transition-colors ${
                                         item.key === "pharmacy_owner"
                                           ? "bg-gradient-to-b from-clinical-600 to-clinical-700"
-                                          : "bg-gradient-to-b from-brand-600 to-brand-700"
+                                          : "bg-[#0F766E]"
                                       }`}
                                     />
                                   )}
@@ -667,7 +667,7 @@ export const LoginPage: React.FC = () => {
                           aria-pressed={showPassword}
                           aria-label={showPassword ? "Hide password" : "Show password"}
                           aria-describedby={toggleWarningId}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-ink-muted hover:text-navy-900 hover:bg-slate-900/[0.04] rounded-lg transition-colors"
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-2 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] rounded-lg transition-colors"
                         >
                           <AnimatePresence mode="wait" initial={false}>
                             {showPassword ? (
@@ -996,7 +996,7 @@ const ParallaxValueCard: React.FC<ParallaxValueCardProps> = ({
       className={`w-full max-w-[290px] ${position}`}
     >
       <div
-        className="ms-float-slow rounded-2xl bg-white/[0.08] border border-white/15 border-t-white/30 backdrop-blur-md p-3.5 shadow-contact-md flex items-start gap-3"
+        className="ms-float-slow rounded-2xl bg-white border border-[#E2E8F0] p-3.5 shadow-card flex items-start gap-3"
         style={{ animationDelay: floatDelay }}
       >
         <div
@@ -1005,8 +1005,8 @@ const ParallaxValueCard: React.FC<ParallaxValueCardProps> = ({
           <Icon size={16} aria-hidden={true} />
         </div>
         <div className="min-w-0">
-          <strong className="text-xs font-bold text-white block leading-snug">{title}</strong>
-          <span className="text-[11px] text-slate-300/90 leading-snug block mt-0.5">{detail}</span>
+          <strong className="text-xs font-bold text-[#0F172A] block leading-snug">{title}</strong>
+          <span className="text-[11px] text-[#475569] leading-snug block mt-0.5">{detail}</span>
         </div>
       </div>
     </motion.div>

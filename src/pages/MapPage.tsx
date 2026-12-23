@@ -498,7 +498,7 @@ export const MapPage: React.FC = () => {
             <div className="relative flex-1 sm:w-64">
               <Search
                 size={14}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-[#64748B]"
                 aria-hidden="true"
               />
               <input
@@ -507,7 +507,7 @@ export const MapPage: React.FC = () => {
                 placeholder="Search locality (e.g. Indiranagar)..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-xl bg-white/90 focus:bg-white focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100 transition-colors"
+                className="w-full pl-8 pr-3 py-2 min-h-[40px] text-xs border border-[#CBD5E1] rounded-xl bg-white text-[#0F172A] placeholder:text-[#64748B] focus:outline-none focus:border-[#0F766E] focus:ring-2 focus:ring-[#99F6E4]/60 transition-colors"
               />
             </div>
             <button type="submit" className="btn-primary btn-sm min-h-[40px] shrink-0">
@@ -536,7 +536,7 @@ export const MapPage: React.FC = () => {
         <div
           role="group"
           aria-label="Filter map pharmacies"
-          className="flex items-center gap-1 p-1 bg-slate-900/[0.045] border border-slate-200/80 rounded-xl flex-wrap"
+          className="flex items-center gap-1 p-1 bg-[#F1F5F9] border border-[#E2E8F0] rounded-xl flex-wrap"
         >
           {(
             [
@@ -561,7 +561,7 @@ export const MapPage: React.FC = () => {
                     layoutId="map-filter-pill"
                     transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
                     aria-hidden="true"
-                    className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                    className="absolute inset-0 rounded-lg bg-[#0F766E] shadow-contact-sm"
                   />
                 )}
                 <span className="relative z-10 inline-flex items-center gap-1.5">
@@ -685,7 +685,7 @@ export const MapPage: React.FC = () => {
                     type="button"
                     onClick={() => setOverlayOpen(false)}
                     aria-label="Close floating pharmacy card"
-                    className="p-1.5 rounded-lg text-ink-muted hover:text-navy-900 hover:bg-slate-900/5 transition-colors shrink-0"
+                    className="p-1.5 rounded-lg text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors shrink-0"
                   >
                     <X size={14} aria-hidden="true" />
                   </button>
@@ -1065,8 +1065,7 @@ export const MapPage: React.FC = () => {
                   setOverlayOpen(false);
                 }
               }}
-              className="md:hidden fixed inset-x-3 bottom-3 z-[1095] surface-glass rounded-3xl p-4 space-y-3 shadow-contact-lg"
-              style={{ backgroundColor: "var(--surface-glass-strong)" }}
+              className="md:hidden fixed inset-x-3 bottom-3 z-[1095] bg-white border border-[#E2E8F0] rounded-3xl p-4 space-y-3 shadow-contact-lg text-[#0F172A]"
             >
               <div
                 aria-hidden="true"
@@ -1086,7 +1085,7 @@ export const MapPage: React.FC = () => {
                   type="button"
                   onClick={() => setOverlayOpen(false)}
                   aria-label="Dismiss pharmacy sheet"
-                  className="p-2 rounded-xl text-ink-muted hover:text-navy-900 bg-slate-900/5 shrink-0"
+                  className="p-2 rounded-xl text-[#475569] hover:text-[#0F172A] bg-[#F1F5F9] shrink-0"
                 >
                   <X size={16} aria-hidden="true" />
                 </button>

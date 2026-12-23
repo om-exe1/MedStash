@@ -34,10 +34,10 @@ export const ToastContainer: React.FC = () => {
             </div>
 
             <div className="flex-1 text-xs min-w-0">
-              <strong className="font-bold block text-navy-900 text-sm">
+              <strong className="font-bold block text-[#0F172A] text-sm">
                 {toast.title}
               </strong>
-              <span className="text-slate-600 mt-0.5 block leading-relaxed">
+              <span className="text-[#475569] mt-0.5 block leading-relaxed">
                 {toast.message}
               </span>
             </div>
@@ -45,7 +45,7 @@ export const ToastContainer: React.FC = () => {
             <button
               type="button"
               onClick={() => removeToast(toast.id)}
-              className="text-slate-400 hover:text-navy-900 hover:bg-slate-100 p-1.5 rounded-lg shrink-0 transition-colors"
+              className="text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] p-1.5 rounded-lg shrink-0 transition-colors"
               aria-label={`Dismiss ${toast.title}`}
             >
               <X size={14} aria-hidden="true" />
