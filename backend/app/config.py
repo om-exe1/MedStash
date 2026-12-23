@@ -193,6 +193,7 @@ HOLD_MAX_ACTIVE_PER_PATIENT: int = _env_int("HOLD_MAX_ACTIVE_PER_PATIENT", 5, mi
 _raw_hold_secret = _env_optional("HOLD_SIGNING_SECRET")
 HOLD_SIGNING_SECRET: str = _raw_hold_secret or f"{SECRET_KEY}:medstash-hold-qr-signing"
 CRON_SECRET: Optional[str] = _env_optional("CRON_SECRET")
+HEALTH_CHECK_SECRET: Optional[str] = _env_optional("HEALTH_CHECK_SECRET")
 HOLD_SWEEPER_ENABLED: bool = (not IS_VERCEL) and _env_bool("HOLD_SWEEPER_ENABLED", True)
 HOLD_SWEEPER_INTERVAL_SECONDS: int = _env_int("HOLD_SWEEPER_INTERVAL_SECONDS", 60, min_value=10, max_value=3600)
 

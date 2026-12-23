@@ -1,0 +1,33 @@
+name: Keepalive & Hold Expiry Sweep
+
+on:
+  schedule:
+    # Runs every 10 minutes to wake sleeping Render instances & sweep expired holds / outbox retries
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  keepalive-and-sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping backend liveness & trigger expired-hold sweep
+        env:
+          BACKEND_URL: ${{ secrets.MEDSTASH_BACKEND_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$BACKEND_URL" ]; then
+            echo "MEDSTASH_BACKEND_URL secret not configured — skipping."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 25 "$BACKEND_URL/api/health"
+          echo ""
+          if [ -n "$CRON_SECRET" ]; then
+            curl --fail --silent --show-error --max-time 30 \
+              -X POST \
+              -H "X-Cron-Secret: $CRON_SECRET" \
+              "$BACKEND_URL/api/internal/sweep-expired-holds"
+            echo ""
+          else
+            echo "CRON_SECRET secret not configured — skipped sweep webhook."
+          fi

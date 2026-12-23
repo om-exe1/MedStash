@@ -139,5 +139,16 @@ class LayeredCache:
     def clear_memory(self) -> None:
         self._memory.clear()
 
+    def close(self) -> None:
+        if self._redis is not None:
+            try:
+                close_fn = getattr(self._redis, "close", None)
+                if callable(close_fn):
+                    close_fn()
+            except Exception:
+                pass
+            self._redis = None
+        self._memory.clear()
+
 
 cache = LayeredCache()

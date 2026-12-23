@@ -111,6 +111,9 @@ class _BreakerEntry:
     consecutive_failures: int = 0
     opened_at: float = 0.0
     half_open_in_flight: bool = False
+    last_failure_at: Optional[str] = None
+    last_latency_ms: Optional[int] = None
+    last_error: Optional[str] = None
 
 
 class CircuitBreakerRegistry:
@@ -144,19 +147,33 @@ class CircuitBreakerRegistry:
                 return True, "half_open"
             return False, "half_open"
 
-    def record_success(self, provider_name: str) -> None:
+    def record_success(self, provider_name: str, *, latency_ms: Optional[int] = None) -> None:
         with self._lock:
             entry = self._entries.setdefault(provider_name, _BreakerEntry())
             entry.state = "closed"
             entry.consecutive_failures = 0
             entry.opened_at = 0.0
             entry.half_open_in_flight = False
+            if latency_ms is not None:
+                entry.last_latency_ms = int(latency_ms)
 
-    def record_failure(self, provider_name: str, now: Optional[float] = None) -> CircuitState:
+    def record_failure(
+        self,
+        provider_name: str,
+        now: Optional[float] = None,
+        *,
+        latency_ms: Optional[int] = None,
+        error: Optional[str] = None,
+    ) -> CircuitState:
         ts = time.monotonic() if now is None else now
         with self._lock:
             entry = self._entries.setdefault(provider_name, _BreakerEntry())
             entry.half_open_in_flight = False
+            entry.last_failure_at = _utc_now_iso()
+            if latency_ms is not None:
+                entry.last_latency_ms = int(latency_ms)
+            if error:
+                entry.last_error = redact_sensitive(error)
             if entry.state == "half_open":
                 entry.state = "open"
                 entry.opened_at = ts
@@ -173,6 +190,19 @@ class CircuitBreakerRegistry:
         with self._lock:
             entry = self._entries.get(provider_name)
             return entry.state if entry else "closed"
+
+    def snapshot(self) -> Dict[str, Dict[str, Any]]:
+        with self._lock:
+            return {
+                name: {
+                    "state": entry.state.upper(),
+                    "consecutiveFailures": entry.consecutive_failures,
+                    "lastFailureAt": entry.last_failure_at,
+                    "lastLatencyMs": entry.last_latency_ms,
+                    "lastError": entry.last_error,
+                }
+                for name, entry in self._entries.items()
+            }
 
     def reset(self, provider_name: Optional[str] = None) -> None:
         with self._lock:
@@ -312,8 +342,8 @@ async def with_fallback(
                 else:
                     value = await asyncio.wait_for(provider.execute(per_timeout), timeout=per_timeout)
 
-                breakers.record_success(provider.name)
                 p_latency = int((time.perf_counter() - provider_started) * 1000)
+                breakers.record_success(provider.name, latency_ms=p_latency)
                 attempted.append({"name": provider.name, "status": "ok", "latencyMs": p_latency})
 
                 fallback_used = first_configured_seen
@@ -367,7 +397,11 @@ async def with_fallback(
 
         # Only trip circuit breaker on genuine transient/upstream failures, never on explicit 404 fallback
         if provider_error is not None and status_code != 404:
-            new_state = breakers.record_failure(provider.name)
+            new_state = breakers.record_failure(
+                provider.name,
+                latency_ms=p_latency,
+                error=str(provider_error) or type(provider_error).__name__,
+            )
             if new_state == "open":
                 logger.warning("Circuit breaker OPENED for provider %s after repeated failures.", provider.name)
 

@@ -1,16 +1,21 @@
 import asyncio
 from contextlib import asynccontextmanager
+import hmac
 import logging
 import threading
-from fastapi import FastAPI, Request
+import time
+from typing import Any, Dict, Optional
+from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from .config import (
     CORS_ORIGINS,
     CORS_ORIGIN_REGEX,
     DATABASE_URL,
     ENABLE_DEMO_LOGIN,
+    HEALTH_CHECK_SECRET,
     HOLD_SWEEPER_ENABLED,
     IS_VERCEL,
     SEED_DEMO_DATA,
@@ -19,11 +24,14 @@ from .config import (
 from .database import Base, SessionLocal, engine, ensure_schema_updates
 from .middleware import SecurityAndTelemetryMiddleware
 from .routers import alerts, analytics, auth, geo, holds, medicines, notifications, pharmacies, reservations
-from .security import StructuredHTTPException
+from .security import StructuredHTTPException, get_current_user
 from .seed import seed_database
 from .services.cache import cache
 from .services.envelope import send_error
-from .services.holds import sweeper_loop
+from .services.holds import hold_event_bus, sweeper_loop
+from .services.provider_orchestrator import default_breaker_registry
+
+_STARTED_AT_MONO = time.monotonic()
 
 logger = logging.getLogger("medstash.api")
 _init_lock = threading.Lock()
@@ -59,6 +67,12 @@ async def lifespan(app: FastAPI):
                 await sweeper_task
             except asyncio.CancelledError:
                 pass
+        hold_event_bus.close_all()
+        cache.close()
+        try:
+            engine.dispose()
+        except Exception:
+            pass
 
 
 app = FastAPI(
@@ -122,18 +136,33 @@ app.include_router(holds.pharmacy_holds_router)
 app.include_router(holds.internal_router)
 
 
+def _ping_database() -> tuple[str, int]:
+    t0 = time.perf_counter()
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return "up", int((time.perf_counter() - t0) * 1000)
+    except Exception:
+        return "down", int((time.perf_counter() - t0) * 1000)
+
+
 @app.get("/", tags=["Health"])
 @app.get("/api", tags=["Health"])
 @app.get("/api/", tags=["Health"])
 @app.get("/api/health", tags=["Health"])
 def health_check():
+    db_status, db_latency_ms = _ping_database()
     storage_backend = (
         "ephemeral_tmp_sqlite"
         if (IS_VERCEL and DATABASE_URL.startswith("sqlite"))
         else ("sqlite" if DATABASE_URL.startswith("sqlite") else "postgresql")
     )
     return {
-        "status": "online",
+        "ok": db_status == "up",
+        "status": "online" if db_status == "up" else "degraded",
+        "uptimeSeconds": int(max(0.0, time.monotonic() - _STARTED_AT_MONO)),
+        "db": db_status,
+        "dbLatencyMs": db_latency_ms,
         "service": "MedStash Backend API",
         "version": "1.1.0",
         "demoMode": SEED_DEMO_DATA,
@@ -141,4 +170,104 @@ def health_check():
         "storageBackend": storage_backend,
         "cacheBackend": cache.backend_name,
         "docs": "/docs",
+    }
+
+
+@app.get("/api/health/providers", tags=["Health"])
+def providers_health_check(
+    request: Request,
+    x_health_secret: Optional[str] = Header(default=None, alias="X-Health-Secret"),
+):
+    """Protected deep provider diagnostics (requires HEALTH_CHECK_SECRET header OR admin role)."""
+    authorized = False
+    if HEALTH_CHECK_SECRET and x_health_secret and hmac.compare_digest(x_health_secret.strip(), HEALTH_CHECK_SECRET):
+        authorized = True
+
+    if not authorized:
+        # Check optional Bearer/cookie session for admin role
+        db = SessionLocal()
+        try:
+            user = get_current_user(request, db=db)
+            if getattr(user, "role", None) == "admin":
+                authorized = True
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Admin role or valid X-Health-Secret header required.",
+                )
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_403_FORBIDDEN:
+                raise
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Admin role or valid X-Health-Secret header required.",
+            )
+        finally:
+            db.close()
+
+    summary = get_config_summary()
+    opt: Dict[str, Any] = summary.get("optionalProviders", {})  # type: ignore[assignment]
+    breakers = default_breaker_registry.snapshot()
+    db_status, db_latency_ms = _ping_database()
+
+    def _entry(name: str, configured: bool, *, breaker_key: Optional[str] = None) -> Dict[str, Any]:
+        b = breakers.get(breaker_key or name)
+        return {
+            "name": name,
+            "configured": bool(configured),
+            "status": "degraded" if (b and b["state"] == "OPEN") else ("ready" if configured else "unconfigured"),
+            "circuitState": b["state"] if b else "CLOSED",
+            "consecutiveFailures": b["consecutiveFailures"] if b else 0,
+            "lastFailureAt": b["lastFailureAt"] if b else None,
+            "lastLatencyMs": b["lastLatencyMs"] if b else None,
+        }
+
+    return {
+        "ok": db_status == "up",
+        "uptimeSeconds": int(max(0.0, time.monotonic() - _STARTED_AT_MONO)),
+        "database": {"status": db_status, "latencyMs": db_latency_ms, "backend": summary.get("dbBackend")},
+        "redis": {"configured": bool(summary.get("redisConfigured")), "activeBackend": cache.backend_name},
+        "geocoders": [
+            _entry("mapbox_geocoding", bool(opt.get("mapbox"))),
+            _entry("nominatim", True),
+            _entry("geoapify_geocoding", bool(opt.get("geoapify"))),
+            _entry("locationiq", bool(opt.get("locationiq"))),
+            _entry("photon", True),
+            _entry("builtin_indian_centroids", True),
+        ],
+        "pharmacyDiscovery": [
+            _entry("medstash_db", True),
+            _entry("overpass_osm", True),
+            _entry("geoapify_places", bool(opt.get("geoapify"))),
+            _entry("mapbox_search", bool(opt.get("mapbox"))),
+        ],
+        "routing": [
+            _entry("mapbox_directions", bool(opt.get("mapbox") and opt.get("externalRoutingEnabled"))),
+            _entry("openrouteservice", bool(opt.get("openRouteService") and opt.get("externalRoutingEnabled"))),
+            _entry("osrm", bool(opt.get("externalRoutingEnabled"))),
+            _entry("haversine_estimate", True),
+        ],
+        "drugSaltApis": [
+            _entry("medstash_db", True),
+            _entry("local_salt_map", True),
+            _entry("rxnorm", True),
+            _entry("openfda", True),
+            _entry("gemini", bool(opt.get("gemini"))),
+            _entry("openai", bool(opt.get("openai"))),
+        ],
+        "email": [
+            _entry("resend", bool(opt.get("resend"))),
+            _entry("brevo", bool(opt.get("brevo"))),
+            _entry("sendgrid", bool(opt.get("sendgrid"))),
+            _entry("smtp", bool(opt.get("smtp"))),
+        ],
+        "sms": [
+            _entry("msg91", bool(opt.get("msg91"))),
+            _entry("twilio", bool(opt.get("twilio"))),
+            _entry("fast2sms", bool(opt.get("fast2sms"))),
+        ],
+        "storage": [
+            _entry("cloudinary", bool(opt.get("cloudinary"))),
+            _entry("s3_r2", bool(opt.get("s3Storage"))),
+        ],
     }

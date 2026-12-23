@@ -229,6 +229,9 @@ class HoldEventBus:
             except asyncio.QueueFull:
                 pass
 
+    def close_all(self) -> None:
+        self._subscribers.clear()
+
 
 hold_event_bus = HoldEventBus()
 
