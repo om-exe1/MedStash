@@ -3,28 +3,128 @@
 @tailwind utilities;
 
 /* ==========================================================================
-   MedStash Healthcare Platform Design System
-   Primary: Deep Medical Navy (#0B1F3A)
-   Secondary: Clinical Healthcare Blue (#1D4ED8)
-   Surface: Clean White (#FFFFFF) & Soft Cool Grey (#F4F7FA)
-   Accent: Subtle Teal (#0D9488)
+   MedStash — "Clinical Glass & Precision Depth" Design System
+   Primary: Medical Emerald / Teal (#0D9488 / #059669) anchored by Navy (#0B1F3A)
+   Text: Cool Slate hierarchy (#0F172A → #334155 → #64748B)
+   Alerts: Amber (#D97706) & Coral (#E14D43) strictly for stock warnings & countdowns
+   Surfaces: Layered base, frosted glass (top-left light bevel), and elevated plane
    ========================================================================== */
 
 :root {
+  /* Legacy core references preserved for backward compatibility */
   --ms-navy-900: #0B1F3A;
   --ms-navy-800: #102A4C;
   --ms-blue-700: #1D4ED8;
   --ms-blue-600: #2563EB;
   --ms-teal-600: #0D9488;
   --ms-teal-700: #0F766E;
+  --ms-emerald-600: #059669;
   --ms-canvas: #F4F7FA;
   --ms-border: #D8E1EC;
+
+  /* Brand & Healthcare Trust Accents */
+  --brand-primary: #0D9488;
+  --brand-primary-hover: #0F766E;
+  --brand-emerald: #059669;
+  --brand-soft: #F0FDFA;
+  --brand-ring: rgba(13, 148, 136, 0.24);
+
+  /* Alert Accents (strictly stock warnings & active countdowns) */
+  --alert-amber: #D97706;
+  --alert-amber-soft: #FEF3C7;
+  --alert-amber-ink: #92400E;
+  --alert-coral: #E14D43;
+  --alert-coral-soft: #FFF1F0;
+  --alert-coral-ink: #9F1D1D;
+
+  /* Cool Slate Text Hierarchy */
+  --ink-primary: #0F172A;
+  --ink-secondary: #334155;
+  --ink-muted: #64748B;
+  --ink-subtle: #94A3B8;
+
+  /* Semantic Elevation Surfaces (Light Default) */
+  --surface-base: #F4F7FA;
+  --surface-glass: rgba(255, 255, 255, 0.76);
+  --surface-glass-strong: rgba(255, 255, 255, 0.90);
+  --surface-glass-fallback: rgba(255, 255, 255, 0.96);
+  --surface-glass-top-border: rgba(255, 255, 255, 0.92);
+  --surface-glass-edge-border: rgba(15, 23, 42, 0.08);
+  --surface-glass-inset:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.94),
+    inset 1px 0 0 0 rgba(255, 255, 255, 0.56);
+  --surface-elevated: #FFFFFF;
+
+  /* Soft Multi-Layered Contact Shadows (Ambient + Key Light from Top-Left) */
+  --shadow-contact-sm:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 4px 10px -2px rgba(11, 31, 58, 0.05);
+  --shadow-contact-md:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 10px 24px -6px rgba(11, 31, 58, 0.09),
+    0 2px 6px -1px rgba(13, 148, 136, 0.05);
+  --shadow-contact-lg:
+    0 2px 6px rgba(15, 23, 42, 0.05),
+    0 18px 40px -12px rgba(11, 31, 58, 0.15),
+    0 6px 16px -6px rgba(13, 148, 136, 0.08);
+
+  /* Clinical Glass Blur Radius (tuned for 60fps scrolling) */
+  --glass-blur: 14px;
+  --glass-blur-dock: 16px;
+}
+
+/* Lighter blur & slightly higher opacity on mobile/coarse pointers for smooth scrolling and contrast */
+@media (max-width: 767px), (pointer: coarse) {
+  :root {
+    --glass-blur: 8px;
+    --glass-blur-dock: 10px;
+    --surface-glass: rgba(255, 255, 255, 0.86);
+    --surface-glass-strong: rgba(255, 255, 255, 0.94);
+  }
+}
+
+/* Dark-aware token overrides for explicit dark containers / future theme toggle */
+.dark,
+[data-theme="dark"],
+[data-surface="dark"] {
+  --ink-primary: #F1F5F9;
+  --ink-secondary: #CBD5E1;
+  --ink-muted: #94A3B8;
+  --ink-subtle: #64748B;
+
+  --surface-base: #071322;
+  --surface-glass: rgba(11, 31, 58, 0.72);
+  --surface-glass-strong: rgba(11, 31, 58, 0.88);
+  --surface-glass-fallback: rgba(11, 31, 58, 0.96);
+  --surface-glass-top-border: rgba(255, 255, 255, 0.22);
+  --surface-glass-edge-border: rgba(255, 255, 255, 0.08);
+  --surface-glass-inset:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
+    inset 1px 0 0 0 rgba(255, 255, 255, 0.10);
+  --surface-elevated: #102A4C;
+
+  --shadow-contact-sm:
+    0 1px 2px rgba(2, 6, 23, 0.28),
+    0 4px 12px -2px rgba(2, 6, 23, 0.24);
+  --shadow-contact-md:
+    0 2px 4px rgba(2, 6, 23, 0.30),
+    0 12px 28px -8px rgba(2, 6, 23, 0.42),
+    0 2px 8px -2px rgba(20, 184, 166, 0.10);
+  --shadow-contact-lg:
+    0 4px 8px rgba(2, 6, 23, 0.34),
+    0 22px 48px -14px rgba(2, 6, 23, 0.56),
+    0 6px 18px -6px rgba(20, 184, 166, 0.14);
 }
 
 @layer base {
   html {
-    scroll-behavior: smooth;
     color-scheme: light;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
   }
 
   body {
@@ -44,7 +144,7 @@
   }
 
   :where(a:any-link, button, input, select, textarea, [tabindex]):focus-visible {
-    outline: 2px solid var(--ms-blue-700);
+    outline: 2px solid var(--brand-primary-hover);
     outline-offset: 2px;
   }
 }
@@ -137,6 +237,41 @@ dialog::backdrop {
     @apply block text-xs font-semibold text-navy-900 mb-1.5;
   }
 
+  /* High-trust spatial auth input with raised focus halo, soft inner glow & clean autofill */
+  .auth-input {
+    @apply w-full px-3.5 py-2.5 min-h-[44px] bg-white/95 border border-slate-300/90 rounded-xl text-base sm:text-sm text-ink-primary placeholder-slate-400 transition-all duration-150;
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+
+  .auth-input:hover:not(:focus) {
+    @apply border-slate-400/90;
+  }
+
+  .auth-input:focus {
+    outline: none;
+    border-color: var(--auth-accent, var(--brand-primary));
+    background-color: #ffffff;
+    box-shadow:
+      0 0 0 3px var(--auth-accent-ring, rgba(13, 148, 136, 0.16)),
+      inset 0 1px 3px var(--auth-accent-inner, rgba(13, 148, 136, 0.08));
+  }
+
+  .auth-input:-webkit-autofill,
+  .auth-input:-webkit-autofill:hover,
+  .auth-input:-webkit-autofill:focus {
+    -webkit-text-fill-color: #0f172a;
+    -webkit-box-shadow: 0 0 0px 1000px #f0fdfa inset, 0 0 0 3px var(--auth-accent-ring, rgba(13, 148, 136, 0.12));
+    transition: background-color 9999s ease-in-out 0s;
+  }
+
+  /* Subtle architectural blueprint grid for spatial auth ambient pane */
+  .auth-arch-grid {
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.055) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+    background-size: 36px 36px;
+  }
+
   /* Semantic Clinical Badges */
   .badge-available {
     @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200;
@@ -166,25 +301,148 @@ dialog::backdrop {
     font-variant-numeric: tabular-nums;
   }
 
-  /* Layered Glassmorphism & Subtle 3D Depth */
+  /* Layered Glassmorphism & Precision Depth Surfaces */
+  .surface-base {
+    background-color: var(--surface-base);
+    color: var(--ink-primary);
+  }
+
+  .surface-glass {
+    background-color: var(--surface-glass-fallback);
+    border: 1px solid var(--surface-glass-edge-border);
+    border-top-color: var(--surface-glass-top-border);
+    box-shadow: var(--surface-glass-inset), var(--shadow-contact-md);
+  }
+
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .surface-glass {
+      background-color: var(--surface-glass);
+      -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+      backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+    }
+  }
+
+/* Keep glass-panel blur off nested inner panels inside mobile viewports */
+.surface-glass-dock {
+  background-color: var(--surface-glass-fallback);
+  border: 1px solid var(--surface-glass-edge-border);
+  border-top-color: var(--surface-glass-top-border);
+  box-shadow: var(--surface-glass-inset), var(--shadow-contact-md);
+  transition:
+    background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease;
+}
+
+  .surface-glass-dock[data-scrolled="true"] {
+    background-color: var(--surface-glass-strong);
+    box-shadow: var(--surface-glass-inset), var(--shadow-contact-lg);
+  }
+
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .surface-glass-dock {
+      background-color: var(--surface-glass);
+      -webkit-backdrop-filter: blur(var(--glass-blur-dock)) saturate(150%);
+      backdrop-filter: blur(var(--glass-blur-dock)) saturate(150%);
+    }
+
+    .surface-glass-dock[data-scrolled="true"] {
+      background-color: var(--surface-glass-strong);
+    }
+  }
+
+  /* Higher-opacity frosted glass for overlays sitting over bright map tiles or hero gradients */
+  .surface-glass-overlay {
+    background-color: rgba(255, 255, 255, 0.92);
+    border: 1px solid rgba(15, 23, 42, 0.1);
+    border-top-color: rgba(255, 255, 255, 0.98);
+    box-shadow: var(--surface-glass-inset), var(--shadow-contact-lg);
+  }
+
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .surface-glass-overlay {
+      background-color: rgba(255, 255, 255, 0.88);
+      -webkit-backdrop-filter: blur(10px) saturate(135%);
+      backdrop-filter: blur(10px) saturate(135%);
+    }
+  }
+
+  .surface-elevated {
+    background-color: var(--surface-elevated);
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    border-top-color: rgba(255, 255, 255, 0.95);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.85),
+      var(--shadow-contact-md);
+  }
+
+  .specular-top-edge {
+    position: relative;
+  }
+
+  .specular-top-edge::before {
+    content: "";
+    position: absolute;
+    inset-inline: 10%;
+    top: 0;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.72) 35%,
+      rgba(255, 255, 255, 0.95) 50%,
+      rgba(255, 255, 255, 0.72) 65%,
+      transparent 100%
+    );
+    opacity: 0.85;
+  }
+
+  /* Alert pills strictly reserved for stock warnings & active countdowns */
+  .badge-stock-warning {
+    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold tabular-nums;
+    background-color: var(--alert-amber-soft);
+    color: var(--alert-amber-ink);
+    border: 1px solid rgba(217, 119, 6, 0.28);
+  }
+
+  .badge-countdown {
+    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold tabular-nums;
+    background-color: var(--alert-coral-soft);
+    color: var(--alert-coral-ink);
+    border: 1px solid rgba(225, 77, 67, 0.28);
+  }
+
   .glass-panel {
-    @apply bg-white/80 backdrop-blur-md border border-white/70 shadow-card;
+    @apply surface-glass;
   }
 
   .glass-panel-navy {
     background: linear-gradient(145deg, rgba(11, 31, 58, 0.94), rgba(16, 42, 76, 0.88));
+    -webkit-backdrop-filter: blur(14px);
     backdrop-filter: blur(14px);
-    @apply border border-white/15 shadow-elevated;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-top-color: rgba(255, 255, 255, 0.26);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.18),
+      var(--shadow-contact-lg);
   }
 
   .med-depth-card {
     @apply bg-white border border-slate-200/90 rounded-2xl p-5 shadow-card;
-    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    transition:
       box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
       border-color 200ms ease;
   }
 
   @media (prefers-reduced-motion: no-preference) {
+    .med-depth-card {
+      transition:
+        transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+        border-color 200ms ease;
+    }
+
     .med-depth-card:hover {
       transform: translateY(-4px);
       @apply shadow-card-hover border-clinical-100;
@@ -208,10 +466,383 @@ dialog::backdrop {
   }
 }
 
+/* Spatial shimmer skeleton (gentle diagonal sweep, static under reduced motion) */
+@keyframes msShimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.ms-shimmer {
+  position: relative;
+  overflow: hidden;
+  background-color: #e8eef4;
+}
+
+.ms-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.72) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ms-shimmer::after {
+    animation: msShimmer 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+}
+
+/* Soft emerald beacon pulse for live In Stock badges */
+@keyframes msStockPulse {
+  0%, 100% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0;
+    transform: scale(2.15);
+  }
+}
+
+.ms-stock-pulse {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: msStockPulse 2.1s ease-out infinite;
+  }
+}
+
+/* 3D card flip helpers */
+.flip-stage {
+  perspective: 1200px;
+}
+
+.flip-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Holographic 3D Counter Hold Pass — zero-rerender CSS var tilt & prismatic foil */
+.holo-pass-tilt {
+  --rx: 0deg;
+  --ry: 0deg;
+  --mx: 50%;
+  --my: 25%;
+  --sheen: 0;
+  transform: rotateX(var(--rx)) rotateY(var(--ry));
+  transform-style: preserve-3d;
+  will-change: transform;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.holo-pass-tilt[data-interacting="true"] {
+  transition: transform 60ms linear;
+}
+
+.holo-pass-tilt[data-flat="true"] {
+  transform: rotateX(0deg) rotateY(0deg);
+  --sheen: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .holo-pass-tilt {
+    transform: none !important;
+    transition: none;
+  }
+}
+
+.holo-foil-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: var(--sheen);
+  transition: opacity 260ms ease;
+  background:
+    radial-gradient(
+      260px circle at var(--mx) var(--my),
+      rgba(255, 255, 255, 0.26) 0%,
+      rgba(94, 234, 212, 0.16) 24%,
+      rgba(147, 197, 253, 0.14) 46%,
+      rgba(216, 180, 254, 0.08) 64%,
+      transparent 78%
+    ),
+    linear-gradient(
+      118deg,
+      transparent 20%,
+      rgba(255, 255, 255, 0.09) 42%,
+      rgba(45, 212, 191, 0.10) 50%,
+      rgba(96, 165, 250, 0.08) 58%,
+      transparent 78%
+    );
+  mix-blend-mode: screen;
+}
+
+.holo-pass-ticket-divider {
+  position: relative;
+  border-top: 1.5px dashed rgba(255, 255, 255, 0.22);
+}
+
+.holo-pass-ticket-divider::before,
+.holo-pass-ticket-divider::after {
+  content: "";
+  position: absolute;
+  top: -11px;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: inset 0 1px 3px rgba(11, 31, 58, 0.18);
+}
+
+.holo-pass-ticket-divider::before {
+  left: -30px;
+}
+
+.holo-pass-ticket-divider::after {
+  right: -30px;
+}
+
+.holo-pass-ticket-divider--light {
+  border-top-color: rgba(15, 23, 42, 0.14);
+}
+
+.holo-pass-ticket-divider--light::before,
+.holo-pass-ticket-divider--light::after {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+@keyframes msReadyRingGpu {
+  0% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  70%, 100% {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+}
+
+.holo-pass-ready-ring {
+  position: relative;
+  box-shadow: 0 18px 40px -12px rgba(11, 31, 58, 0.38);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .holo-pass-ready-ring::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border-radius: inherit;
+    border: 2px solid rgba(45, 212, 191, 0.65);
+    pointer-events: none;
+    animation: msReadyRingGpu 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+}
+
 /* Leaflet custom map markers */
 .leaflet-div-icon,
 .custom-user-marker,
 .custom-store-marker {
   background: transparent !important;
   border: none !important;
+}
+
+/* Spatial Pharmacy Map — CSS 3D Perspective Stage & Billboard Pins */
+.map-3d-viewport {
+  perspective: 1150px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #dce6f1 0%, #e9f0f7 32%, #f4f7fa 100%);
+}
+
+.map-3d-plane {
+  position: absolute;
+  inset: 0;
+  transform-origin: center 62%;
+  transform: rotateX(0deg) scale(1);
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.map-3d-viewport[data-view-mode="3d"] .map-3d-plane {
+  inset: -16% -12% -10% -12%;
+  transform: rotateX(28deg) scale(1.06);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-3d-plane {
+    transition: none;
+  }
+}
+
+/* Subtle horizon atmosphere in 3D mode */
+.map-3d-atmosphere {
+  opacity: 0;
+  transition: opacity 420ms ease;
+  background:
+    linear-gradient(180deg, rgba(226, 236, 246, 0.88) 0%, rgba(226, 236, 246, 0.25) 20%, transparent 42%),
+    radial-gradient(ellipse at 50% 0%, rgba(13, 148, 136, 0.08), transparent 55%);
+}
+
+.map-3d-viewport[data-view-mode="3d"] .map-3d-atmosphere {
+  opacity: 1;
+}
+
+/* Spatial pharmacy pin marker with grounded shadow & pulse ring */
+.ms-map-pin {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  transform-origin: bottom center;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), filter 200ms ease;
+}
+
+.map-3d-viewport[data-view-mode="3d"] .ms-map-pin {
+  transform: rotateX(-28deg);
+}
+
+.ms-map-pin-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  border: 1.5px solid rgba(15, 23, 42, 0.14);
+  background: rgba(255, 255, 255, 0.96);
+  color: #0b1f3a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 4px rgba(11, 31, 58, 0.12),
+    0 8px 18px -4px rgba(11, 31, 58, 0.22);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease,
+    border-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
+.ms-map-pin-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.ms-map-pin-dot--available {
+  background: #059669;
+}
+
+.ms-map-pin-dot--low {
+  background: #d97706;
+}
+
+.ms-map-pin-dot--out {
+  background: #94a3b8;
+}
+
+.ms-map-pin-pulse {
+  position: absolute;
+  inset: -4px;
+  border-radius: 9999px;
+  background: rgba(16, 185, 129, 0.45);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ms-map-pin-pulse {
+    animation: msStockPulse 2.1s ease-out infinite;
+  }
+}
+
+.ms-map-pin-stem {
+  width: 2px;
+  height: 7px;
+  background: linear-gradient(180deg, rgba(11, 31, 58, 0.45), rgba(11, 31, 58, 0.2));
+}
+
+.ms-map-pin-shadow {
+  width: 18px;
+  height: 6px;
+  border-radius: 9999px;
+  background: radial-gradient(ellipse at center, rgba(11, 31, 58, 0.32) 0%, transparent 72%);
+  margin-top: -2px;
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+.ms-map-pin-label {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #0b1f3a;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: 0 4px 12px rgba(11, 31, 58, 0.12);
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.ms-map-pin:hover .ms-map-pin-pill,
+.ms-map-pin.is-hovered .ms-map-pin-pill {
+  transform: translateY(-2px) scale(1.07);
+  border-color: #0d9488;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 0 0 4px rgba(13, 148, 136, 0.18),
+    0 12px 24px -4px rgba(11, 31, 58, 0.28);
+}
+
+.ms-map-pin:hover .ms-map-pin-label,
+.ms-map-pin.is-hovered .ms-map-pin-label,
+.ms-map-pin.is-selected .ms-map-pin-label {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ms-map-pin.is-selected .ms-map-pin-pill {
+  transform: translateY(-4px) scale(1.14);
+  background: #0b1f3a;
+  color: #5eead4;
+  border-color: #0f766e;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 0 0 5px rgba(20, 184, 166, 0.26),
+    0 16px 30px -6px rgba(11, 31, 58, 0.42);
+}
+
+.ms-map-pin.is-selected .ms-map-pin-label {
+  background: #0b1f3a;
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.ms-map-pin.is-selected .ms-map-pin-shadow {
+  transform: scale(1.28);
+  opacity: 0.72;
+}
+
+.ms-map-pin--out .ms-map-pin-pill {
+  background: #f1f5f9;
+  color: #64748b;
+  border-color: #cbd5e1;
 }

@@ -485,6 +485,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCurrentUser(null);
       setReservations([]);
       setNotifications([]);
+      setSavedMedicineIds([]);
+      setSavedMedicinesList([]);
       setReservationsError(null);
       setLoadingReservations(false);
       addToast("Session Expired", "Your session expired or was signed out. Please sign in again.", "error");
@@ -644,6 +646,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUser(null);
     setReservations([]);
     setNotifications([]);
+    setSavedMedicineIds([]);
+    setSavedMedicinesList([]);
     setReservationsError(null);
     setLoadingReservations(false);
     addToast("Signed Out", "Your session has ended.", "info");

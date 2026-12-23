@@ -9,7 +9,7 @@ export const ToastContainer: React.FC = () => {
     <div
       aria-live="polite"
       aria-relevant="additions"
-      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 z-50 flex flex-col gap-2.5 sm:max-w-sm sm:w-full pointer-events-none"
+      className="fixed bottom-4 left-4 right-4 sm:left-auto sm:right-4 z-[1200] flex flex-col gap-2.5 sm:max-w-sm sm:w-full pointer-events-none"
     >
       {toasts.map((toast) => {
         const isSuccess = toast.type === "success";

@@ -120,7 +120,9 @@ export interface Reservation {
   quantity: number;
   totalPrice: number;
   createdAt: string;
+  createdAtIso?: string | null;
   pickupDeadline: string;
+  expiresAtIso?: string | null;
   patientName: string;
   patientPhone?: string;
   timeSlot: string;

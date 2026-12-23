@@ -234,7 +234,9 @@ class ReservationSchema(CamelModel):
     quantity: int
     totalPrice: float
     createdAt: str
+    createdAtIso: Optional[str] = None
     pickupDeadline: str
+    expiresAtIso: Optional[str] = None
     patientName: str
     patientPhone: Optional[str] = ""
     timeSlot: str

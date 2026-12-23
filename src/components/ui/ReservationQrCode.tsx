@@ -55,6 +55,7 @@ export const ReservationQrCode: React.FC<ReservationQrCodeProps> = ({
         alt={label}
         width={size}
         height={size}
+        style={{ imageRendering: "pixelated" }}
         className="block rounded-lg"
       />
     </div>

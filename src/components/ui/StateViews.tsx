@@ -1,5 +1,5 @@
-import React from "react";
-import { AlertCircle, RefreshCw } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { AlertCircle, RefreshCw, Server } from "lucide-react";
 
 interface EmptyStateProps {
   icon: React.ReactNode;
@@ -74,33 +74,122 @@ export const ErrorState: React.FC<ErrorStateProps> = ({
   </div>
 );
 
-export const CardSkeletonGrid: React.FC<{ count?: number; columns?: string }> = ({
+export const CardSkeletonGrid: React.FC<{
+  count?: number;
+  columns?: string;
+  variant?: "catalog" | "store";
+  showColdStartHint?: boolean;
+}> = ({
   count = 4,
   columns = "grid-cols-1 md:grid-cols-2",
-}) => (
-  <div className={`grid ${columns} gap-4`} aria-busy="true" aria-label="Loading content">
-    {Array.from({ length: count }).map((_, idx) => (
-      <div
-        key={idx}
-        className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 animate-pulse shadow-card"
-      >
-        <div className="flex items-center justify-between">
-          <div className="flex gap-2">
-            <div className="h-5 w-20 bg-slate-200 rounded-full" />
-            <div className="h-5 w-14 bg-slate-100 rounded-full" />
+  variant = "catalog",
+  showColdStartHint = false,
+}) => {
+  const [delayed, setDelayed] = useState(false);
+
+  useEffect(() => {
+    if (!showColdStartHint) {
+      setDelayed(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setDelayed(true), 3200);
+    return () => window.clearTimeout(timer);
+  }, [showColdStartHint]);
+
+  return (
+    <div className="space-y-4" aria-busy="true" aria-label="Loading content">
+      {delayed && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="surface-elevated rounded-2xl px-4 py-3 flex items-center gap-2.5 text-xs text-ink-secondary border-brand-200/80 bg-brand-50/60"
+        >
+          <span className="w-7 h-7 rounded-xl bg-white border border-brand-200/80 text-brand-700 flex items-center justify-center shrink-0">
+            <Server size={14} aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <strong className="text-navy-900 font-semibold block">
+              Waking up the live pharmacy server…
+            </strong>
+            <span className="text-[11px] text-ink-muted">
+              Cold starts can take a few extra seconds. Results will appear automatically.
+            </span>
           </div>
-          <div className="h-5 w-5 bg-slate-200 rounded-full" />
         </div>
-        <div className="space-y-2">
-          <div className="h-5 w-3/5 bg-slate-200 rounded" />
-          <div className="h-3.5 w-2/5 bg-slate-100 rounded" />
-          <div className="h-3.5 w-full bg-slate-100 rounded" />
-        </div>
-        <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
-          <div className="h-6 w-24 bg-slate-200 rounded" />
-          <div className="h-9 w-28 bg-slate-200 rounded-xl" />
-        </div>
+      )}
+
+      <div className={`grid ${columns} gap-4`}>
+        {Array.from({ length: count }).map((_, idx) =>
+          variant === "store" ? (
+            <div
+              key={idx}
+              className="surface-elevated rounded-2xl p-5 flex flex-col md:flex-row justify-between gap-4"
+            >
+              <div className="flex-1 space-y-3">
+                <div className="flex items-center gap-2">
+                  <div className="h-5 w-44 rounded-lg ms-shimmer" />
+                  <div className="h-5 w-24 rounded-full ms-shimmer" />
+                </div>
+                <div className="h-3.5 w-3/4 rounded ms-shimmer" />
+                <div className="flex items-center gap-2">
+                  <div className="h-6 w-24 rounded-lg ms-shimmer" />
+                  <div className="h-6 w-16 rounded-lg ms-shimmer" />
+                  <div className="h-5 w-28 rounded-full ms-shimmer" />
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <div className="h-5 w-24 rounded-full ms-shimmer" />
+                  <div className="h-5 w-20 rounded-full ms-shimmer" />
+                </div>
+              </div>
+              <div className="flex md:flex-col items-center md:items-end justify-between border-t md:border-t-0 md:border-l border-slate-100 pt-3.5 md:pt-0 md:pl-5 gap-3 md:min-w-[175px]">
+                <div className="space-y-1.5 flex flex-col md:items-end">
+                  <div className="h-2.5 w-16 rounded ms-shimmer" />
+                  <div className="h-7 w-20 rounded-lg ms-shimmer" />
+                </div>
+                <div className="h-10 w-28 rounded-xl ms-shimmer" />
+              </div>
+            </div>
+          ) : (
+            <div
+              key={idx}
+              className="surface-elevated rounded-2xl p-5 flex flex-col justify-between gap-4 min-h-[258px]"
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex gap-1.5">
+                    <div className="h-5 w-20 rounded-full ms-shimmer" />
+                    <div className="h-5 w-14 rounded-full ms-shimmer" />
+                    <div className="h-5 w-16 rounded-full ms-shimmer" />
+                  </div>
+                  <div className="h-7 w-7 rounded-lg ms-shimmer" />
+                </div>
+                <div className="space-y-2">
+                  <div className="h-5 w-3/5 rounded-lg ms-shimmer" />
+                  <div className="h-3.5 w-2/5 rounded ms-shimmer" />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="h-3.5 w-full rounded ms-shimmer" />
+                  <div className="h-3.5 w-5/6 rounded ms-shimmer" />
+                </div>
+                <div className="flex gap-1.5">
+                  <div className="h-5 w-16 rounded-md ms-shimmer" />
+                  <div className="h-5 w-20 rounded-md ms-shimmer" />
+                </div>
+              </div>
+              <div className="pt-3.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                <div className="space-y-1.5">
+                  <div className="h-5 w-20 rounded ms-shimmer" />
+                  <div className="h-3 w-28 rounded ms-shimmer" />
+                </div>
+                <div className="flex gap-2">
+                  <div className="h-9 w-24 rounded-xl ms-shimmer" />
+                  <div className="h-9 w-28 rounded-xl ms-shimmer" />
+                </div>
+              </div>
+            </div>
+          )
+        )}
       </div>
-    ))}
-  </div>
-);
+    </div>
+  );
+};

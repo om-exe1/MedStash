@@ -29,6 +29,14 @@ ALLOWED_TRANSITIONS = {
 }
 
 
+def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc).isoformat()
+    return dt.astimezone(timezone.utc).isoformat()
+
+
 def _to_schema(r: Reservation) -> ReservationSchema:
     token = r.qr_token or f"MSQR-{r.id[-8:].upper()}"
     return ReservationSchema(
@@ -48,12 +56,14 @@ def _to_schema(r: Reservation) -> ReservationSchema:
         quantity=r.quantity,
         totalPrice=r.total_price,
         createdAt=r.created_at,
+        createdAtIso=_iso_utc(r.created_at_dt),
         pickupDeadline=r.pickup_deadline,
+        expiresAtIso=_iso_utc(r.expires_at_dt),
         patientName=r.patient_name,
         patientPhone=r.patient_phone or "",
         timeSlot=r.time_slot,
         status=r.status,
-        verifiedAt=r.verified_at.isoformat() if r.verified_at else None,
+        verifiedAt=_iso_utc(r.verified_at),
     )
 
 

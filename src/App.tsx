@@ -1,9 +1,11 @@
-import React, { useEffect } from "react";
+import React from "react";
 import { Routes, Route, Link, Navigate, useLocation } from "react-router-dom";
+import { AnimatePresence, MotionConfig } from "motion/react";
 import { AppProvider, useApp } from "./context/AppContext";
 import { Navbar } from "./components/Navbar";
 import { ReservationModal } from "./components/ReservationModal";
 import { ToastContainer } from "./components/ToastContainer";
+import { PageTransition } from "./components/ui/PageTransition";
 import { Home } from "./pages/Home";
 import { SearchPage } from "./pages/SearchPage";
 import { MedicineDetails } from "./pages/MedicineDetails";
@@ -13,12 +15,46 @@ import { LoginPage } from "./pages/LoginPage";
 import { PharmacyOwnerDashboard } from "./pages/PharmacyOwnerDashboard";
 import { AlertTriangle, RefreshCw, ShieldCheck, Activity, MapPin } from "lucide-react";
 
-function ScrollToTop() {
-  const { pathname } = useLocation();
-  useEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
-  }, [pathname]);
-  return null;
+function AnimatedRoutes() {
+  const location = useLocation();
+
+  return (
+    <AnimatePresence
+      mode="wait"
+      initial={false}
+      onExitComplete={() => {
+        window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+      }}
+    >
+      <PageTransition key={location.pathname}>
+        <Routes location={location}>
+          <Route path="/" element={<Home />} />
+          <Route path="/search" element={<SearchPage />} />
+          <Route path="/medicine/:id" element={<MedicineDetails />} />
+          <Route path="/map" element={<MapPage />} />
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute allowedRoles={["patient"]}>
+                <Dashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/pharmacy-dashboard"
+            element={
+              <ProtectedRoute allowedRoles={["pharmacy_owner"]}>
+                <PharmacyOwnerDashboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route path="/owner" element={<Navigate to="/pharmacy-dashboard" replace />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="*" element={<Home />} />
+        </Routes>
+      </PageTransition>
+    </AnimatePresence>
+  );
 }
 
 const ProtectedRoute: React.FC<{
@@ -195,48 +231,25 @@ function Footer() {
 
 export default function App() {
   return (
-    <AppProvider>
-      <div className="min-h-screen flex flex-col bg-surface-canvas text-slate-800">
-        <a
-          href="#main-content"
-          className="visually-hidden fixed top-3 left-3 z-50 px-4 py-2 bg-navy-900 text-white font-semibold text-sm rounded-xl shadow-elevated"
-        >
-          Skip to main content
-        </a>
-        <ScrollToTop />
-        <Navbar />
-        <ConnectionBanner />
-        <div id="main-content" className="flex-1">
-          <Routes>
-            <Route path="/" element={<Home />} />
-            <Route path="/search" element={<SearchPage />} />
-            <Route path="/medicine/:id" element={<MedicineDetails />} />
-            <Route path="/map" element={<MapPage />} />
-            <Route
-              path="/dashboard"
-              element={
-                <ProtectedRoute allowedRoles={["patient"]}>
-                  <Dashboard />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/pharmacy-dashboard"
-              element={
-                <ProtectedRoute allowedRoles={["pharmacy_owner"]}>
-                  <PharmacyOwnerDashboard />
-                </ProtectedRoute>
-              }
-            />
-            <Route path="/owner" element={<Navigate to="/pharmacy-dashboard" replace />} />
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="*" element={<Home />} />
-          </Routes>
+    <MotionConfig reducedMotion="user">
+      <AppProvider>
+        <div className="min-h-screen flex flex-col bg-surface-base text-slate-800">
+          <a
+            href="#main-content"
+            className="visually-hidden fixed top-3 left-3 z-[1200] px-4 py-2 bg-navy-900 text-white font-semibold text-sm rounded-xl shadow-contact-lg"
+          >
+            Skip to main content
+          </a>
+          <Navbar />
+          <ConnectionBanner />
+          <div id="main-content" className="flex-1">
+            <AnimatedRoutes />
+          </div>
+          <Footer />
+          <ReservationModal />
+          <ToastContainer />
         </div>
-        <Footer />
-        <ReservationModal />
-        <ToastContainer />
-      </div>
-    </AppProvider>
+      </AppProvider>
+    </MotionConfig>
   );
 }

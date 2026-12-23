@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   MapPin,
   Star,
@@ -11,6 +12,9 @@ import {
   Search,
   RefreshCw,
   ShoppingBag,
+  Layers,
+  X,
+  WifiOff,
 } from "lucide-react";
 import { Pharmacy } from "../types/domain";
 import { useApp } from "../context/AppContext";
@@ -23,6 +27,38 @@ import {
 import { EmptyState, ErrorState } from "../components/ui/StateViews";
 
 const DEFAULT_MAP_CENTER: [number, number] = [20.5937, 78.9629];
+const PILL_SPRING = { type: "spring" as const, stiffness: 460, damping: 36, mass: 0.72 };
+const SHEET_SPRING = { type: "spring" as const, stiffness: 360, damping: 34, mass: 0.85 };
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function getStockTier(
+  pharmacy: Pharmacy,
+  medicineId: string
+): { tier: "available" | "low" | "out"; label: string } {
+  const stock = medicineId ? pharmacy.inventory?.[medicineId] : undefined;
+  if (!stock) {
+    return { tier: "out", label: "No Feed" };
+  }
+  if (stock.status === "Out of stock" || stock.quantity === 0) {
+    return { tier: "out", label: "Sold Out" };
+  }
+  if (stock.status === "Unknown" || stock.quantity === null) {
+    return { tier: "out", label: "Unknown" };
+  }
+  const priceLabel = stock.price !== null ? `₹${stock.price}` : "In Stock";
+  if (stock.status === "Low stock") {
+    return { tier: "low", label: priceLabel };
+  }
+  return { tier: "available", label: priceLabel };
+}
 
 export const MapPage: React.FC = () => {
   const {
@@ -39,12 +75,19 @@ export const MapPage: React.FC = () => {
     setUserCustomLocation,
   } = useApp();
 
+  const prefersReducedMotion = useReducedMotion();
+
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const markersByIdRef = useRef<Map<string, L.Marker>>(new Map());
   const nearbyReqIdRef = useRef(0);
   const nearbyAbortRef = useRef<AbortController | null>(null);
   const lastNearbyKeyRef = useRef<string | null>(null);
+  const tileErrorCountRef = useRef(0);
+  const tileLoadedOnceRef = useRef(false);
+  const reducedMotionRef = useRef(Boolean(prefersReducedMotion));
 
   const [isLoadingStores, setIsLoadingStores] = useState<boolean>(false);
   const [storesError, setStoresError] = useState<string | null>(null);
@@ -55,8 +98,17 @@ export const MapPage: React.FC = () => {
   const [selectedPharmacy, setSelectedPharmacy] = useState<Pharmacy | null>(
     defaultPharmacies[0] || null
   );
+  const [hoveredPharmacyId, setHoveredPharmacyId] = useState<string | null>(null);
+  const [overlayOpen, setOverlayOpen] = useState<boolean>(false);
   const [filterMode, setFilterMode] = useState<"all" | "open24" | "verified">("all");
   const [activeMedicineId, setActiveMedicineId] = useState<string>(medicines[0]?.id || "");
+  const [is3DView, setIs3DView] = useState<boolean>(() => !prefersReducedMotion);
+  const [tilesFailed, setTilesFailed] = useState<boolean>(false);
+
+  useEffect(() => {
+    reducedMotionRef.current = Boolean(prefersReducedMotion);
+    if (prefersReducedMotion) setIs3DView(false);
+  }, [prefersReducedMotion]);
 
   useEffect(() => {
     if (!activeMedicineId && medicines.length > 0) {
@@ -75,10 +127,36 @@ export const MapPage: React.FC = () => {
 
   const activeMedicine = medicines.find((m) => m.id === activeMedicineId) || medicines[0];
 
+  const filteredPharmacies = useMemo(() => {
+    return nearbyPharmacies.filter((p) => {
+      if (filterMode === "open24") return Boolean(p.openStatus && p.openStatus.includes("24"));
+      if (filterMode === "verified") return p.verified;
+      return true;
+    });
+  }, [nearbyPharmacies, filterMode]);
+
+  const focusMapOn = (lat: number, lng: number, targetZoom?: number) => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    const zoom = targetZoom ?? Math.max(map.getZoom(), 14);
+    map.stop();
+    if (reducedMotionRef.current) {
+      map.setView([lat, lng], zoom, { animate: false });
+    } else {
+      map.flyTo([lat, lng], zoom, {
+        duration: 0.65,
+        easeLinearity: 0.25,
+      });
+    }
+  };
+
+  // Mount Leaflet map ONCE — never re-instantiate on filter/hover updates.
   useEffect(() => {
     if (!mapContainerRef.current || mapInstanceRef.current) return;
 
-    const firstValid = defaultPharmacies.find((p) => p.lat != null && p.lng != null);
+    const firstValid = defaultPharmacies.find(
+      (p) => Number.isFinite(p.lat) && Number.isFinite(p.lng)
+    );
     const initialCenter: [number, number] = userLocation
       ? [userLocation.lat, userLocation.lng]
       : firstValid?.lat != null && firstValid?.lng != null
@@ -90,32 +168,76 @@ export const MapPage: React.FC = () => {
       center: initialCenter,
       zoom: initialZoom,
       zoomControl: false,
+      fadeAnimation: !reducedMotionRef.current,
+      zoomAnimation: !reducedMotionRef.current,
     });
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    const tileLayer = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution:
         '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 19,
-    }).addTo(map);
+    });
+
+    const onTileLoad = () => {
+      tileLoadedOnceRef.current = true;
+      tileErrorCountRef.current = 0;
+      setTilesFailed(false);
+    };
+    const onTileError = () => {
+      tileErrorCountRef.current += 1;
+      if (!tileLoadedOnceRef.current && tileErrorCountRef.current >= 4) {
+        setTilesFailed(true);
+      }
+    };
+
+    tileLayer.on("tileload", onTileLoad);
+    tileLayer.on("tileerror", onTileError);
+    tileLayer.addTo(map);
+    tileLayerRef.current = tileLayer;
 
     L.control.zoom({ position: "bottomright" }).addTo(map);
     markersLayerRef.current = L.layerGroup().addTo(map);
     mapInstanceRef.current = map;
 
     const resizeObserver = new ResizeObserver(() => {
-      mapInstanceRef.current?.invalidateSize();
+      mapInstanceRef.current?.invalidateSize({ animate: false });
     });
     resizeObserver.observe(mapContainerRef.current);
 
-    setTimeout(() => map.invalidateSize(), 250);
+    const initTimer = window.setTimeout(() => {
+      mapInstanceRef.current?.invalidateSize({ animate: false });
+    }, 260);
 
     return () => {
+      window.clearTimeout(initTimer);
       nearbyAbortRef.current?.abort();
       resizeObserver.disconnect();
+      tileLayer.off("tileload", onTileLoad);
+      tileLayer.off("tileerror", onTileError);
+      markersByIdRef.current.clear();
+      map.stop();
       map.remove();
       mapInstanceRef.current = null;
+      tileLayerRef.current = null;
+      markersLayerRef.current = null;
     };
   }, []);
+
+  // Refresh map layout smoothly when toggling 2D / 3D perspective.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      mapInstanceRef.current?.invalidateSize({ animate: false });
+    }, 540);
+    return () => window.clearTimeout(timer);
+  }, [is3DView]);
+
+  const handleRetryTiles = () => {
+    tileErrorCountRef.current = 0;
+    tileLoadedOnceRef.current = false;
+    setTilesFailed(false);
+    tileLayerRef.current?.redraw();
+    mapInstanceRef.current?.invalidateSize({ animate: false });
+  };
 
   const fetchPharmaciesAtLocation = async (
     lat: number,
@@ -151,7 +273,7 @@ export const MapPage: React.FC = () => {
     } finally {
       if (reqId === nearbyReqIdRef.current) {
         setIsLoadingStores(false);
-        setTimeout(() => mapInstanceRef.current?.invalidateSize(), 200);
+        window.setTimeout(() => mapInstanceRef.current?.invalidateSize({ animate: false }), 200);
       }
     }
   };
@@ -159,13 +281,13 @@ export const MapPage: React.FC = () => {
   const handleLocateMe = async () => {
     const ok = await detectLiveLocation(true);
     if (ok) {
-      setTimeout(() => mapInstanceRef.current?.invalidateSize(), 400);
+      window.setTimeout(() => mapInstanceRef.current?.invalidateSize({ animate: false }), 400);
     }
   };
 
   useEffect(() => {
     if (mapInstanceRef.current && userLocation) {
-      mapInstanceRef.current.flyTo([userLocation.lat, userLocation.lng], 14, { duration: 1.0 });
+      focusMapOn(userLocation.lat, userLocation.lng, 14);
       fetchPharmaciesAtLocation(userLocation.lat, userLocation.lng, searchRadius);
     }
   }, [userLocation?.lat, userLocation?.lng]);
@@ -181,25 +303,35 @@ export const MapPage: React.FC = () => {
           searchQuery.trim()
         )}&limit=1`
       );
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.length > 0) {
-          const targetLat = parseFloat(data[0].lat);
-          const targetLng = parseFloat(data[0].lon);
-          const friendlyName = data[0].display_name.split(",").slice(0, 2).join(",");
-          await setUserCustomLocation({ lat: targetLat, lng: targetLng }, friendlyName);
-          addToast(
-            "Area Located",
-            `Showing pharmacies around ${data[0].display_name.split(",")[0]}.`,
-            "success"
-          );
-        } else {
-          addToast(
-            "Area Not Found",
-            "Could not locate that neighborhood. Try another city or locality.",
-            "error"
-          );
+      if (!res.ok) {
+        addToast(
+          "Search Unavailable",
+          `Geocoding service returned an error (HTTP ${res.status}). Please try again shortly.`,
+          "error"
+        );
+        return;
+      }
+      const data = await res.json();
+      if (data && data.length > 0) {
+        const targetLat = parseFloat(data[0].lat);
+        const targetLng = parseFloat(data[0].lon);
+        if (!Number.isFinite(targetLat) || !Number.isFinite(targetLng)) {
+          addToast("Area Not Found", "Invalid coordinates returned for that location.", "error");
+          return;
         }
+        const friendlyName = data[0].display_name.split(",").slice(0, 2).join(",");
+        await setUserCustomLocation({ lat: targetLat, lng: targetLng }, friendlyName);
+        addToast(
+          "Area Located",
+          `Showing pharmacies around ${data[0].display_name.split(",")[0]}.`,
+          "success"
+        );
+      } else {
+        addToast(
+          "Area Not Found",
+          "Could not locate that neighborhood. Try another city or locality.",
+          "error"
+        );
       }
     } catch {
       addToast("Search Error", "Could not connect to geocoding service.", "error");
@@ -208,19 +340,21 @@ export const MapPage: React.FC = () => {
     }
   };
 
+  // Rebuild spatial markers ONLY when data/filters/radius/medicine change (not on hover/select).
   useEffect(() => {
     const map = mapInstanceRef.current;
     const markersLayer = markersLayerRef.current;
     if (!map || !markersLayer) return;
 
     markersLayer.clearLayers();
+    markersByIdRef.current.clear();
 
     if (userLocation) {
       const userPulseIcon = L.divIcon({
         className: "custom-user-marker",
         html: `
           <div class="relative flex items-center justify-center">
-            <div class="w-6 h-6 rounded-full bg-clinical-500/30 animate-ping absolute"></div>
+            <div class="w-6 h-6 rounded-full bg-brand-500/35 ms-stock-pulse absolute"></div>
             <div class="w-4 h-4 rounded-full bg-navy-900 border-2 border-white shadow-lg relative z-10"></div>
             <span class="absolute top-5 bg-navy-900 text-white text-[10px] font-bold px-2 py-0.5 rounded-md shadow whitespace-nowrap">Your Location</span>
           </div>
@@ -236,80 +370,90 @@ export const MapPage: React.FC = () => {
 
       L.circle([userLocation.lat, userLocation.lng], {
         radius: searchRadius * 1000,
-        color: "#1D4ED8",
-        fillColor: "#1D4ED8",
+        color: "#0D9488",
+        fillColor: "#0D9488",
         fillOpacity: 0.05,
         weight: 1.5,
-        dashArray: "4, 6",
+        dashArray: "5, 7",
       }).addTo(markersLayer);
     }
 
-    const displayedPharmacies = nearbyPharmacies.filter((p) => {
-      if (p.lat == null || p.lng == null) return false;
-      if (filterMode === "open24") return Boolean(p.openStatus && p.openStatus.includes("24"));
-      if (filterMode === "verified") return p.verified;
-      return true;
-    });
+    filteredPharmacies.forEach((pharmacy) => {
+      if (!Number.isFinite(pharmacy.lat) || !Number.isFinite(pharmacy.lng)) return;
+      const pLat = pharmacy.lat as number;
+      const pLng = pharmacy.lng as number;
 
-    displayedPharmacies.forEach((pharmacy) => {
-      const pLat = pharmacy.lat!;
-      const pLng = pharmacy.lng!;
-      const isSelected = selectedPharmacy?.id === pharmacy.id;
-
-      const stock = activeMedicineId ? pharmacy.inventory?.[activeMedicineId] : undefined;
-      const isStocked = Boolean(stock && stock.price !== null);
-      const isOutOfStock =
-        !isStocked ||
-        stock?.status === "Out of stock" ||
-        stock?.status === "Unknown" ||
-        stock?.quantity === null ||
-        stock?.quantity === 0;
-      const badgeLabel = !stock
-        ? "No Stock Info"
-        : stock.status === "Out of stock" || stock.quantity === 0
-        ? "Sold Out"
-        : stock.price !== null
-        ? `₹${stock.price}`
-        : "Price ?";
+      const { tier, label } = getStockTier(pharmacy, activeMedicineId);
+      const safeLabel = escapeHtml(label);
+      const safeName = escapeHtml(pharmacy.name);
 
       const markerHtml = `
-        <div class="cursor-pointer transition-transform duration-150 hover:scale-105 flex flex-col items-center">
-          <div class="px-2.5 py-1 rounded-lg text-[11px] font-bold shadow-md border flex items-center gap-1 whitespace-nowrap ${
-            isSelected
-              ? "bg-navy-900 text-teal-300 border-navy-950 ring-4 ring-clinical-500/25"
-              : isOutOfStock
-              ? "bg-slate-100 text-slate-600 border-slate-300"
-              : "bg-white text-navy-900 border-clinical-600"
-          }">
-            <span>${badgeLabel}</span>
+        <div class="ms-map-pin ms-map-pin--${tier}" data-pharmacy-id="${escapeHtml(pharmacy.id)}">
+          <span class="ms-map-pin-label">${safeName}</span>
+          <div class="ms-map-pin-pill">
+            <span class="ms-map-pin-dot ms-map-pin-dot--${tier}">
+              ${tier === "available" ? '<span class="ms-map-pin-pulse"></span>' : ""}
+            </span>
+            <span>${safeLabel}</span>
           </div>
-          <span class="text-[10px] font-semibold text-navy-900 bg-white/95 px-1.5 py-0.5 rounded shadow-xs mt-0.5 max-w-[130px] truncate border border-slate-200">
-            ${pharmacy.name}
-          </span>
+          <span class="ms-map-pin-stem" aria-hidden="true"></span>
+          <span class="ms-map-pin-shadow" aria-hidden="true"></span>
         </div>
       `;
 
       const storeIcon = L.divIcon({
         className: "custom-store-marker",
         html: markerHtml,
-        iconSize: [100, 46],
-        iconAnchor: [50, 23],
+        iconSize: [110, 44],
+        iconAnchor: [55, 44],
       });
 
-      L.marker([pLat, pLng], { icon: storeIcon, zIndexOffset: isSelected ? 500 : 100 })
+      const marker = L.marker([pLat, pLng], {
+        icon: storeIcon,
+        zIndexOffset: tier === "available" ? 220 : 120,
+      })
         .addTo(markersLayer)
         .on("click", () => {
           setSelectedPharmacy(pharmacy);
-          mapInstanceRef.current?.panTo([pLat, pLng]);
+          setOverlayOpen(true);
+          focusMapOn(pLat, pLng);
         });
-    });
-  }, [userLocation, nearbyPharmacies, selectedPharmacy, filterMode, activeMedicineId, searchRadius]);
 
-  const filteredPharmacies = nearbyPharmacies.filter((p) => {
-    if (filterMode === "open24") return Boolean(p.openStatus && p.openStatus.includes("24"));
-    if (filterMode === "verified") return p.verified;
-    return true;
-  });
+      markersByIdRef.current.set(pharmacy.id, marker);
+    });
+
+    // Apply current selection/hover styling immediately after rebuild.
+    markersByIdRef.current.forEach((marker, id) => {
+      const el = marker.getElement()?.querySelector(".ms-map-pin");
+      if (!el) return;
+      const isSelected = selectedPharmacy?.id === id;
+      const isHovered = hoveredPharmacyId === id;
+      el.classList.toggle("is-selected", isSelected);
+      el.classList.toggle("is-hovered", isHovered && !isSelected);
+      marker.setZIndexOffset(isSelected ? 900 : isHovered ? 750 : 180);
+    });
+  }, [userLocation, filteredPharmacies, activeMedicineId, searchRadius]);
+
+  // Lightweight O(1) pin highlight updates on hover / selection without rebuilding markers!
+  useEffect(() => {
+    markersByIdRef.current.forEach((marker, id) => {
+      const el = marker.getElement()?.querySelector(".ms-map-pin");
+      if (!el) return;
+      const isSelected = selectedPharmacy?.id === id;
+      const isHovered = hoveredPharmacyId === id;
+      el.classList.toggle("is-selected", isSelected);
+      el.classList.toggle("is-hovered", isHovered && !isSelected);
+      marker.setZIndexOffset(isSelected ? 900 : isHovered ? 750 : 180);
+    });
+  }, [selectedPharmacy?.id, hoveredPharmacyId]);
+
+  const handleSelectPharmacy = (pharmacy: Pharmacy, openCard = true) => {
+    setSelectedPharmacy(pharmacy);
+    if (openCard) setOverlayOpen(true);
+    if (Number.isFinite(pharmacy.lat) && Number.isFinite(pharmacy.lng)) {
+      focusMapOn(pharmacy.lat as number, pharmacy.lng as number);
+    }
+  };
 
   const selectedStock =
     selectedPharmacy && activeMedicine ? selectedPharmacy.inventory?.[activeMedicine.id] : undefined;
@@ -325,23 +469,23 @@ export const MapPage: React.FC = () => {
   );
 
   return (
-    <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+    <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-5">
       {/* Header Control Card */}
-      <section className="med-section-panel flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <section className="surface-glass rounded-3xl p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
-          <span className="text-xs font-bold text-clinical-700 uppercase tracking-wider block">
+          <span className="text-xs font-bold text-brand-700 uppercase tracking-wider block">
             Spatial Pharmacy Discovery
           </span>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-navy-900">
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-navy-900 tracking-tight">
             Neighborhood Pharmacy Map
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 flex items-center gap-1.5 flex-wrap">
-            <MapPin size={14} className="text-teal-600 shrink-0" aria-hidden="true" />
+          <p className="text-xs sm:text-sm text-ink-secondary flex items-center gap-1.5 flex-wrap">
+            <MapPin size={14} className="text-brand-600 shrink-0" aria-hidden="true" />
             <span>
               Focused on: <strong className="text-navy-900">{locationName}</strong>
             </span>
             {isLoadingStores && (
-              <RefreshCw size={13} className="animate-spin text-clinical-600 ml-1" aria-hidden="true" />
+              <RefreshCw size={13} className="animate-spin text-brand-600 ml-1" aria-hidden="true" />
             )}
           </p>
         </div>
@@ -363,7 +507,7 @@ export const MapPage: React.FC = () => {
                 placeholder="Search locality (e.g. Indiranagar)..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-xl bg-surface-canvas focus:bg-white focus:outline-none focus:border-clinical-600"
+                className="w-full pl-8 pr-3 py-2 min-h-[40px] text-xs border border-slate-300 rounded-xl bg-white/90 focus:bg-white focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100 transition-colors"
               />
             </div>
             <button type="submit" className="btn-primary btn-sm min-h-[40px] shrink-0">
@@ -388,48 +532,49 @@ export const MapPage: React.FC = () => {
       </section>
 
       {/* Filter & Pin Bar */}
-      <div className="med-card p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div role="group" aria-label="Filter map pharmacies" className="flex items-center gap-1.5 flex-wrap">
-          <button
-            type="button"
-            aria-pressed={filterMode === "all"}
-            onClick={() => setFilterMode("all")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors ${
-              filterMode === "all"
-                ? "bg-navy-900 text-white shadow-xs"
-                : "bg-surface-canvas text-slate-700 hover:bg-surface-subtle"
-            }`}
-          >
-            All Stores ({nearbyPharmacies.length})
-          </button>
-          <button
-            type="button"
-            aria-pressed={filterMode === "open24"}
-            onClick={() => setFilterMode("open24")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${
-              filterMode === "open24"
-                ? "bg-navy-900 text-white shadow-xs"
-                : "bg-surface-canvas text-slate-700 hover:bg-surface-subtle"
-            }`}
-          >
-            <Clock size={12} aria-hidden="true" /> Open 24/7
-          </button>
-          <button
-            type="button"
-            aria-pressed={filterMode === "verified"}
-            onClick={() => setFilterMode("verified")}
-            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${
-              filterMode === "verified"
-                ? "bg-navy-900 text-white shadow-xs"
-                : "bg-surface-canvas text-slate-700 hover:bg-surface-subtle"
-            }`}
-          >
-            Verified Partners
-          </button>
+      <div className="surface-elevated rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="group"
+          aria-label="Filter map pharmacies"
+          className="flex items-center gap-1 p-1 bg-slate-900/[0.045] border border-slate-200/80 rounded-xl flex-wrap"
+        >
+          {(
+            [
+              { key: "all", label: `All Stores (${nearbyPharmacies.length})` },
+              { key: "open24", label: "Open 24/7", icon: true },
+              { key: "verified", label: "Verified Partners" },
+            ] as const
+          ).map((item) => {
+            const active = filterMode === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFilterMode(item.key)}
+                className={`relative px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${
+                  active ? "text-white" : "text-ink-secondary hover:text-navy-900"
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="map-filter-pill"
+                    transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                  />
+                )}
+                <span className="relative z-10 inline-flex items-center gap-1.5">
+                  {"icon" in item && item.icon && <Clock size={12} aria-hidden="true" />}
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex items-center gap-2 text-xs text-slate-600">
+          <div className="flex items-center gap-2 text-xs text-ink-secondary">
             <label htmlFor="pin-med-select" className="font-semibold">
               Pin Price:
             </label>
@@ -437,7 +582,7 @@ export const MapPage: React.FC = () => {
               id="pin-med-select"
               value={activeMedicineId}
               onChange={(e) => setActiveMedicineId(e.target.value)}
-              className="px-2.5 py-1.5 bg-surface-canvas border border-slate-300 rounded-xl text-xs font-semibold text-navy-900 max-w-[200px] truncate"
+              className="px-2.5 py-1.5 bg-surface-base border border-slate-300 rounded-xl text-xs font-semibold text-navy-900 max-w-[200px] truncate focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
             >
               {medicines.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -447,7 +592,7 @@ export const MapPage: React.FC = () => {
             </select>
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-slate-600">
+          <div className="flex items-center gap-2 text-xs text-ink-secondary">
             <label htmlFor="radius-select" className="font-semibold">
               Radius:
             </label>
@@ -461,7 +606,7 @@ export const MapPage: React.FC = () => {
                   fetchPharmaciesAtLocation(userLocation.lat, userLocation.lng, r);
                 }
               }}
-              className="px-2.5 py-1.5 bg-surface-canvas border border-slate-300 rounded-xl text-xs font-semibold text-navy-900"
+              className="px-2.5 py-1.5 bg-surface-base border border-slate-300 rounded-xl text-xs font-semibold text-navy-900 focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
             >
               <option value="2.0">2 km</option>
               <option value="5.0">5 km</option>
@@ -475,24 +620,187 @@ export const MapPage: React.FC = () => {
 
       {/* Map + Inspector Split */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Map Canvas */}
-        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-card relative">
+        {/* Spatial Map Viewport */}
+        <div
+          data-view-mode={is3DView ? "3d" : "2d"}
+          className="lg:col-span-8 map-3d-viewport border border-slate-200/90 rounded-3xl shadow-contact-md relative h-[400px] sm:h-[500px] lg:h-[600px]"
+        >
+          {/* Tilted 3D Map Plane */}
+          <div className="map-3d-plane">
+            <div ref={mapContainerRef} className="w-full h-full relative z-10" />
+          </div>
+
+          {/* Horizon atmospheric depth fade in 3D mode */}
           <div
-            ref={mapContainerRef}
-            className="w-full relative z-10 h-[380px] sm:h-[480px] lg:h-[580px]"
+            aria-hidden="true"
+            className="map-3d-atmosphere pointer-events-none absolute inset-0 z-[410]"
           />
-          <div className="absolute top-3 left-3 z-20 bg-white/95 backdrop-blur-sm border border-slate-200 px-3 py-1.5 rounded-xl shadow-sm text-xs flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-teal-600" aria-hidden="true" />
+
+          {/* Top-Left Store Count Pill (higher-contrast glass over bright map tiles) */}
+          <div className="absolute top-3.5 left-3.5 z-[500] surface-glass-overlay px-3 py-1.5 rounded-full text-xs flex items-center gap-2">
+            <span className="relative flex h-2 w-2" aria-hidden="true">
+              <span className="ms-stock-pulse absolute inline-flex h-full w-full rounded-full bg-emeraldTrust-500 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-emeraldTrust-600" />
+            </span>
             <span className="font-bold text-navy-900 tabular-nums">
               {filteredPharmacies.length} Stores {userLocation ? `within ${searchRadius} km` : "Listed"}
             </span>
           </div>
+
+          {/* Top-Right 2D / 3D Tilt Toggle Pill */}
+          <div className="absolute top-3.5 right-3.5 z-[500] flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIs3DView((v) => !v)}
+              aria-pressed={is3DView}
+              className="surface-glass-overlay px-3 py-1.5 min-h-[36px] rounded-full text-xs font-bold text-navy-900 inline-flex items-center gap-1.5 hover:bg-white transition-colors active:scale-[0.97]"
+              title={is3DView ? "Switch to flat top-down 2D map" : "Switch to tilted 3D perspective"}
+            >
+              <Layers size={14} className="text-brand-600" aria-hidden="true" />
+              <span>{is3DView ? "3D View" : "2D View"}</span>
+            </button>
+          </div>
+
+          {/* Floating Frosted Glass Detail Overlay (Desktop, shown when pin/store clicked) */}
+          <AnimatePresence>
+            {overlayOpen && selectedPharmacy && !tilesFailed && (
+              <motion.div
+                key={`desktop-overlay-${selectedPharmacy.id}`}
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 14, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={prefersReducedMotion ? undefined : { opacity: 0, y: 10, scale: 0.98 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="hidden md:block absolute bottom-4 left-4 z-[520] w-[320px] surface-glass-overlay rounded-2xl p-4 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-extrabold text-navy-900 truncate">
+                      {selectedPharmacy.name}
+                    </h2>
+                    <span className="text-[11px] font-semibold text-brand-700 tabular-nums">
+                      {selectedPharmacy.distanceText || selectedPharmacy.area}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOverlayOpen(false)}
+                    aria-label="Close floating pharmacy card"
+                    className="p-1.5 rounded-lg text-ink-muted hover:text-navy-900 hover:bg-slate-900/5 transition-colors shrink-0"
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <StockStatusBadge
+                    stock={selectedStock}
+                    pharmacySource={selectedPharmacy.dataSource}
+                  />
+                  <span className="text-sm font-extrabold text-navy-900 tabular-nums">
+                    {selectedStock?.price != null ? `₹${selectedStock.price}` : "Unavailable"}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={!canReserveSelected}
+                    onClick={() =>
+                      activeMedicine && openReservationModal(activeMedicine, selectedPharmacy)
+                    }
+                    className="btn-primary btn-sm flex-1 min-h-[36px]"
+                  >
+                    <ShoppingBag size={13} aria-hidden="true" />
+                    <span>{canReserveSelected ? "Hold at Counter" : "Unavailable"}</span>
+                  </button>
+                  <a
+                    href={`https://www.google.com/maps/dir/?api=1&destination=${
+                      selectedPharmacy.lat != null && selectedPharmacy.lng != null
+                        ? `${selectedPharmacy.lat},${selectedPharmacy.lng}`
+                        : encodeURIComponent(selectedPharmacy.address)
+                    }`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label={`Directions to ${selectedPharmacy.name}`}
+                    className="btn-outline btn-sm min-h-[36px] px-2.5"
+                  >
+                    <Navigation size={13} aria-hidden="true" />
+                  </a>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Graceful Tile-Error / Offline Fallback Card */}
+          {tilesFailed && (
+            <div className="absolute inset-0 z-[550] bg-surface-base/95 p-5 sm:p-6 flex flex-col gap-4 overflow-y-auto">
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div className="flex items-start gap-2.5">
+                  <span className="w-9 h-9 rounded-xl bg-alert-amber-bg border border-alert-amber-border text-alert-amber-ink flex items-center justify-center shrink-0">
+                    <WifiOff size={16} aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 className="text-sm font-extrabold text-navy-900">
+                      Map Tiles Unavailable — Directory View Active
+                    </h2>
+                    <p className="text-xs text-ink-secondary">
+                      OpenStreetMap tiles could not load right now. Browse and hold from the sorted pharmacy list below.
+                    </p>
+                  </div>
+                </div>
+                <button type="button" onClick={handleRetryTiles} className="btn-secondary btn-sm shrink-0">
+                  <RefreshCw size={13} aria-hidden="true" /> Retry Map Tiles
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {filteredPharmacies.map((p) => {
+                  const st = activeMedicine ? p.inventory?.[activeMedicine.id] : undefined;
+                  const canHold = Boolean(
+                    activeMedicine &&
+                      st &&
+                      st.status !== "Out of stock" &&
+                      st.status !== "Unknown" &&
+                      (st.quantity ?? 0) > 0 &&
+                      st.price !== null
+                  );
+                  return (
+                    <div
+                      key={p.id}
+                      className="surface-elevated rounded-2xl p-3.5 space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="text-navy-900 font-bold truncate">{p.name}</strong>
+                        <span className="text-brand-700 font-bold tabular-nums shrink-0">
+                          {p.distanceText || p.area}
+                        </span>
+                      </div>
+                      <StockStatusBadge stock={st} pharmacySource={p.dataSource} />
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="font-extrabold text-navy-900 tabular-nums">
+                          {st?.price != null ? `₹${st.price}` : "Unavailable"}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!canHold}
+                          onClick={() => activeMedicine && openReservationModal(activeMedicine, p)}
+                          className="btn-primary btn-sm min-h-[32px]"
+                        >
+                          {canHold ? "Hold" : "Unavailable"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Store Inspector & Directory Rail */}
         <aside className="lg:col-span-4 space-y-4">
           {selectedPharmacy ? (
-            <div className="med-card space-y-4">
+            <div className="surface-elevated rounded-2xl p-5 space-y-4">
               <div className="space-y-2 pb-3 border-b border-slate-100">
                 <div className="flex items-start justify-between gap-2">
                   <h2 className="text-base font-extrabold text-navy-900 leading-snug">
@@ -500,8 +808,10 @@ export const MapPage: React.FC = () => {
                   </h2>
                   <VerificationBadge pharmacy={selectedPharmacy} />
                 </div>
-                <p className="text-xs text-slate-600 leading-relaxed">{selectedPharmacy.address}</p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-xs text-ink-secondary leading-relaxed">
+                  {selectedPharmacy.address}
+                </p>
+                <p className="text-[11px] text-ink-muted">
                   Source: {formatDataSourceLabel(selectedPharmacy.dataSource)}
                   {selectedPharmacy.lastUpdatedAt
                     ? ` · Updated ${selectedPharmacy.lastUpdatedAt.slice(0, 10)}`
@@ -510,10 +820,10 @@ export const MapPage: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div className="bg-surface-canvas p-3 rounded-xl border border-slate-200/80 flex items-center gap-2">
-                  <Clock size={15} className="text-clinical-700 shrink-0" aria-hidden="true" />
+                <div className="bg-surface-base p-3 rounded-xl border border-slate-200/80 flex items-center gap-2">
+                  <Clock size={15} className="text-brand-600 shrink-0" aria-hidden="true" />
                   <div className="min-w-0">
-                    <span className="text-[10px] text-slate-500 uppercase font-bold block">
+                    <span className="text-[10px] text-ink-muted uppercase font-bold block">
                       Hours
                     </span>
                     <span className="font-semibold text-navy-900 truncate block">
@@ -522,10 +832,14 @@ export const MapPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="bg-surface-canvas p-3 rounded-xl border border-slate-200/80 flex items-center gap-2">
-                  <Star size={15} className="text-amber-500 fill-amber-500 shrink-0" aria-hidden="true" />
+                <div className="bg-surface-base p-3 rounded-xl border border-slate-200/80 flex items-center gap-2">
+                  <Star
+                    size={15}
+                    className="text-alert-amber fill-alert-amber shrink-0"
+                    aria-hidden="true"
+                  />
                   <div className="min-w-0">
-                    <span className="text-[10px] text-slate-500 uppercase font-bold block">
+                    <span className="text-[10px] text-ink-muted uppercase font-bold block">
                       Rating
                     </span>
                     <span className="font-semibold text-navy-900 truncate block tabular-nums">
@@ -543,7 +857,7 @@ export const MapPage: React.FC = () => {
                 </h3>
                 <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
                   {Object.keys(selectedPharmacy.inventory).length === 0 ? (
-                    <p className="text-xs text-slate-500 bg-surface-canvas border border-slate-200 rounded-xl p-3 leading-relaxed">
+                    <p className="text-xs text-ink-muted bg-surface-base border border-slate-200 rounded-xl p-3 leading-relaxed">
                       {selectedPharmacy.dataSource === "openstreetmap"
                         ? "Map location imported from OpenStreetMap. Live stock and prices are unavailable until the pharmacy joins MedStash."
                         : "No inventory items published yet."}
@@ -557,13 +871,13 @@ export const MapPage: React.FC = () => {
                         return (
                           <div
                             key={medId}
-                            className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-surface-canvas border border-slate-200/70 text-xs"
+                            className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-surface-base border border-slate-200/70 text-xs"
                           >
                             <div className="min-w-0">
                               <span className="font-bold text-navy-900 block truncate">
                                 {med.name}
                               </span>
-                              <span className="text-[10px] text-slate-500 block truncate">
+                              <span className="text-[10px] text-ink-muted block truncate">
                                 {stock.isDemo
                                   ? "Demo"
                                   : stock.inventoryVerified
@@ -632,8 +946,12 @@ export const MapPage: React.FC = () => {
               </div>
             </div>
           ) : isLoadingStores || loadingPharmacies ? (
-            <div className="med-card p-8 text-center space-y-2">
-              <RefreshCw size={26} className="mx-auto text-clinical-600 animate-spin" aria-hidden="true" />
+            <div className="surface-elevated rounded-2xl p-8 text-center space-y-2">
+              <RefreshCw
+                size={26}
+                className="mx-auto text-brand-600 animate-spin"
+                aria-hidden="true"
+              />
               <p className="text-xs font-semibold text-navy-900">
                 Loading nearby pharmacies...
               </p>
@@ -644,7 +962,8 @@ export const MapPage: React.FC = () => {
               message={storesError || pharmaciesError || "Network error"}
               onRetry={
                 userLocation
-                  ? () => fetchPharmaciesAtLocation(userLocation.lat, userLocation.lng, searchRadius, true)
+                  ? () =>
+                      fetchPharmaciesAtLocation(userLocation.lat, userLocation.lng, searchRadius, true)
                   : undefined
               }
             />
@@ -664,37 +983,51 @@ export const MapPage: React.FC = () => {
             />
           )}
 
-          {/* Store Directory List */}
-          <div className="med-card p-4 space-y-3">
+          {/* Synchronized Store Directory List (hover highlights pin; click flies map + opens overlay) */}
+          <div className="surface-elevated rounded-2xl p-4 space-y-3">
             <h3 className="text-xs font-extrabold text-navy-900 uppercase tracking-wider">
               Nearby Directory ({filteredPharmacies.length})
             </h3>
             <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
               {filteredPharmacies.map((p) => {
                 const isSelected = selectedPharmacy?.id === p.id;
+                const { tier } = getStockTier(p, activeMedicineId);
                 return (
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedPharmacy(p);
-                      if (mapInstanceRef.current && p.lat != null && p.lng != null) {
-                        mapInstanceRef.current.panTo([p.lat, p.lng]);
-                      }
-                    }}
-                    className={`w-full text-left p-3 rounded-xl border text-xs transition-colors ${
+                    onMouseEnter={() => setHoveredPharmacyId(p.id)}
+                    onMouseLeave={() => setHoveredPharmacyId((prev) => (prev === p.id ? null : prev))}
+                    onFocus={() => setHoveredPharmacyId(p.id)}
+                    onBlur={() => setHoveredPharmacyId((prev) => (prev === p.id ? null : prev))}
+                    onClick={() => handleSelectPharmacy(p, true)}
+                    className={`w-full text-left p-3 rounded-xl border text-xs transition-all ${
                       isSelected
-                        ? "border-navy-900 bg-navy-50"
-                        : "border-slate-200 hover:border-clinical-300 bg-white"
+                        ? "border-navy-900 bg-navy-50 shadow-contact-sm"
+                        : "border-slate-200 hover:border-brand-300 bg-white"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-navy-900 truncate">{p.name}</span>
-                      <span className="text-clinical-700 font-bold text-[11px] shrink-0 tabular-nums">
+                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            tier === "available"
+                              ? "bg-emeraldTrust-600"
+                              : tier === "low"
+                              ? "bg-alert-amber"
+                              : "bg-slate-300"
+                          }`}
+                        />
+                        <span className="font-bold text-navy-900 truncate">{p.name}</span>
+                      </span>
+                      <span className="text-brand-700 font-bold text-[11px] shrink-0 tabular-nums">
                         {p.distanceText || p.area}
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-500 truncate mt-0.5">{p.address}</p>
+                    <p className="text-[11px] text-ink-muted truncate mt-0.5 pl-3.5">
+                      {p.address}
+                    </p>
                   </button>
                 );
               })}
@@ -702,6 +1035,115 @@ export const MapPage: React.FC = () => {
           </div>
         </aside>
       </div>
+
+      {/* Mobile Draggable-Feel Spring Bottom Sheet */}
+      <AnimatePresence>
+        {overlayOpen && selectedPharmacy && (
+          <>
+            <motion.div
+              key="mobile-map-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => setOverlayOpen(false)}
+              aria-hidden="true"
+              className="md:hidden fixed inset-0 z-[1080] bg-navy-950/35"
+            />
+            <motion.aside
+              key={`mobile-map-sheet-${selectedPharmacy.id}`}
+              aria-label={`${selectedPharmacy.name} quick details`}
+              initial={prefersReducedMotion ? { opacity: 0 } : { y: "100%" }}
+              animate={prefersReducedMotion ? { opacity: 1 } : { y: 0 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { y: "100%" }}
+              transition={prefersReducedMotion ? { duration: 0.12 } : SHEET_SPRING}
+              drag={prefersReducedMotion ? false : "y"}
+              dragConstraints={{ top: 0, bottom: 0 }}
+              dragElastic={{ top: 0, bottom: 0.45 }}
+              onDragEnd={(_, info) => {
+                if (info.offset.y > 90 || info.velocity.y > 420) {
+                  setOverlayOpen(false);
+                }
+              }}
+              className="md:hidden fixed inset-x-3 bottom-3 z-[1095] surface-glass rounded-3xl p-4 space-y-3 shadow-contact-lg"
+              style={{ backgroundColor: "var(--surface-glass-strong)" }}
+            >
+              <div
+                aria-hidden="true"
+                className="mx-auto w-10 h-1 rounded-full bg-slate-300"
+              />
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-base font-extrabold text-navy-900 truncate">
+                    {selectedPharmacy.name}
+                  </h2>
+                  <p className="text-xs text-ink-muted truncate">
+                    {selectedPharmacy.distanceText || selectedPharmacy.area} ·{" "}
+                    {selectedPharmacy.openStatus || "Hours unavailable"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOverlayOpen(false)}
+                  aria-label="Dismiss pharmacy sheet"
+                  className="p-2 rounded-xl text-ink-muted hover:text-navy-900 bg-slate-900/5 shrink-0"
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <StockStatusBadge
+                  stock={selectedStock}
+                  pharmacySource={selectedPharmacy.dataSource}
+                />
+                <span className="text-lg font-extrabold text-navy-900 tabular-nums">
+                  {selectedStock?.price != null ? `₹${selectedStock.price}` : "Unavailable"}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={!canReserveSelected}
+                  onClick={() => {
+                    if (activeMedicine) {
+                      setOverlayOpen(false);
+                      openReservationModal(activeMedicine, selectedPharmacy);
+                    }
+                  }}
+                  className="btn-primary flex-1 min-h-[44px]"
+                >
+                  <ShoppingBag size={15} aria-hidden="true" />
+                  <span>{canReserveSelected ? "Hold at Counter" : "Unavailable"}</span>
+                </button>
+                <a
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${
+                    selectedPharmacy.lat != null && selectedPharmacy.lng != null
+                      ? `${selectedPharmacy.lat},${selectedPharmacy.lng}`
+                      : encodeURIComponent(selectedPharmacy.address)
+                  }`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Directions to ${selectedPharmacy.name}`}
+                  className="btn-outline min-h-[44px] px-3.5"
+                >
+                  <Navigation size={15} aria-hidden="true" />
+                </a>
+                {selectedPharmacy.phone && (
+                  <a
+                    href={`tel:${selectedPharmacy.phone.replace(/[^0-9+]/g, "")}`}
+                    aria-label={`Call ${selectedPharmacy.name}`}
+                    className="btn-outline min-h-[44px] px-3.5"
+                  >
+                    <Phone size={15} aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
     </main>
   );
 };

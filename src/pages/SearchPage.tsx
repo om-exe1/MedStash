@@ -1,5 +1,6 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { useSearchParams, useNavigate, Link } from "react-router-dom";
+import { motion, useReducedMotion } from "motion/react";
 import {
   RotateCcw,
   SlidersHorizontal,
@@ -16,9 +17,13 @@ import {
   ArrowLeft,
   ChevronDown,
   ChevronUp,
+  History,
+  X,
+  CheckCircle2,
 } from "lucide-react";
 import { SearchBox } from "../components/SearchBox";
 import { PharmacyCard } from "../components/PharmacyCard";
+import { MedicineFlipCard } from "../components/MedicineFlipCard";
 import { Medicine, ComparisonSort, PharmacyComparisonResponse } from "../types/domain";
 import { useApp } from "../context/AppContext";
 import { api, haversineDistance, isAbortError } from "../services/api";
@@ -35,9 +40,30 @@ import {
   ErrorState,
 } from "../components/ui/StateViews";
 
+const RECENT_SEARCHES_KEY = "medstash_recent_searches";
+const PILL_SPRING = { type: "spring" as const, stiffness: 460, damping: 36, mass: 0.72 };
+
+function loadRecentSearches(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, 4)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 export const SearchPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const prefersReducedMotion = useReducedMotion();
+  const commandSentinelRef = useRef<HTMLDivElement>(null);
+  const [isCommandSticky, setIsCommandSticky] = useState(false);
+  const [recentQueries, setRecentQueries] = useState<string[]>(() => loadRecentSearches());
   const {
     medicines,
     pharmacies,
@@ -76,10 +102,57 @@ export const SearchPage: React.FC = () => {
   const [comparisonData, setComparisonData] = useState<PharmacyComparisonResponse | null>(null);
   const [loadingComparison, setLoadingComparison] = useState<boolean>(false);
   const [comparisonError, setComparisonError] = useState<string | null>(null);
+  const [comparisonRetryTick, setComparisonRetryTick] = useState<number>(0);
 
   useEffect(() => {
     setSelectedCategory(urlCategory);
   }, [urlCategory]);
+
+  // Lightweight sentinel observer to raise frosted command bar shadow when stuck.
+  useEffect(() => {
+    const sentinel = commandSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        setIsCommandSticky(!entry.isIntersecting);
+      },
+      { rootMargin: "-82px 0px 0px 0px", threshold: 0 }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, []);
+
+  const recordRecentQuery = (rawQuery: string) => {
+    const trimmed = rawQuery.trim();
+    if (!trimmed) return;
+    setRecentQueries((prev) => {
+      const next = [trimmed, ...prev.filter((q) => q.toLowerCase() !== trimmed.toLowerCase())].slice(0, 4);
+      try {
+        window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota/privacy mode failures.
+      }
+      return next;
+    });
+  };
+
+  const applySearchQuery = (q: string) => {
+    const trimmed = q.trim();
+    if (trimmed) recordRecentQuery(trimmed);
+    const newParams = new URLSearchParams(searchParams);
+    if (trimmed) newParams.set("q", trimmed);
+    else newParams.delete("q");
+    setSearchParams(newParams);
+  };
+
+  const clearRecentQueries = () => {
+    setRecentQueries([]);
+    try {
+      window.localStorage.removeItem(RECENT_SEARCHES_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+  };
 
   const categories = [
     "All",
@@ -238,6 +311,7 @@ export const SearchPage: React.FC = () => {
     inStockOnly,
     verifiedOnly,
     pharmacies,
+    comparisonRetryTick,
   ]);
 
   const handleResetFilters = () => {
@@ -379,54 +453,172 @@ export const SearchPage: React.FC = () => {
   );
 
   return (
-    <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-      {/* Search Header Banner */}
-      <section className="med-section-panel space-y-5">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
-            <span className="text-xs font-bold text-clinical-700 uppercase tracking-wider block">
-              Medicine &amp; Pharmacy Directory
-            </span>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-navy-900 mt-0.5">
-              Search &amp; Compare Pharmacy Stock
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-600 mt-1">
-              Check store-level availability, verify source provenance, and hold items for counter pickup.
-            </p>
+    <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 space-y-5">
+      {/* Compact Directory Header */}
+      <section className="flex flex-col md:flex-row md:items-end justify-between gap-3 px-1">
+        <div>
+          <span className="text-xs font-bold text-brand-700 uppercase tracking-wider block">
+            Medicine &amp; Pharmacy Directory
+          </span>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-navy-900 mt-0.5 tracking-tight">
+            Search &amp; Compare Pharmacy Stock
+          </h1>
+          <p className="text-xs sm:text-sm text-ink-secondary mt-1">
+            Check store-level availability, flip cards for generic salts &amp; substitutes, and hold items for counter pickup.
+          </p>
+        </div>
+        <Link to="/map" className="btn-outline btn-sm self-start md:self-auto shrink-0">
+          <MapPin size={14} className="text-brand-600" aria-hidden="true" />
+          <span>Interactive Store Map</span>
+        </Link>
+      </section>
+
+      {/* Scroll Sentinel for Sticky Command Search Bar */}
+      <div ref={commandSentinelRef} aria-hidden="true" className="h-px -mt-4" />
+
+      {/* Elevated Sticky Frosted Command Search Bar */}
+      <section
+        data-scrolled={isCommandSticky ? "true" : "false"}
+        aria-label="Medicine search and quick filters"
+        className="surface-glass-dock sticky top-[5.25rem] z-[900] rounded-2xl p-3.5 sm:p-4 space-y-3"
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+          <div className="flex-1 min-w-0">
+            <SearchBox
+              defaultValue={urlQuery}
+              placeholder="Search medicine (e.g. Paracetamol, Dolo 650), salt, or symptom..."
+              onSearchSubmit={applySearchQuery}
+            />
           </div>
-          <Link to="/map" className="btn-outline btn-sm self-start md:self-auto">
-            <MapPin size={14} className="text-teal-600" aria-hidden="true" />
-            <span>Interactive Store Map</span>
-          </Link>
+
+          {/* Smooth Quick-Filter & Sort Pills */}
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <button
+              type="button"
+              aria-pressed={inStockOnly}
+              onClick={() => setInStockOnly((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-semibold border transition-colors ${
+                inStockOnly
+                  ? "bg-emeraldTrust-600 text-white border-emeraldTrust-700 shadow-contact-sm"
+                  : "bg-white/90 text-ink-secondary border-slate-200/90 hover:border-brand-200 hover:text-navy-900"
+              }`}
+            >
+              <CheckCircle2 size={13} aria-hidden="true" />
+              <span>In Stock</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={open24Only}
+              onClick={() => setOpen24Only((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-semibold border transition-colors ${
+                open24Only
+                  ? "bg-navy-900 text-white border-navy-800 shadow-contact-sm"
+                  : "bg-white/90 text-ink-secondary border-slate-200/90 hover:border-brand-200 hover:text-navy-900"
+              }`}
+            >
+              <Clock size={13} aria-hidden="true" />
+              <span>Open 24/7</span>
+            </button>
+
+            {/* Sliding layoutId Sort Indicator */}
+            <div
+              role="group"
+              aria-label="Quick sort"
+              className="inline-flex items-center p-1 rounded-xl bg-slate-900/[0.045] border border-slate-200/80 text-xs font-semibold"
+            >
+              {(
+                [
+                  { key: "smart", label: "Smart" },
+                  { key: "distance", label: "Distance" },
+                  { key: "price", label: "Price" },
+                ] as const
+              ).map((opt) => {
+                const active = sortBy === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setSortBy(opt.key)}
+                    className={`relative px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap ${
+                      active ? "text-white" : "text-ink-secondary hover:text-navy-900"
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="search-sort-pill"
+                        transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
-        <div className="max-w-3xl">
-          <SearchBox
-            defaultValue={urlQuery}
-            placeholder="Search medicine (e.g. Paracetamol, Dolo 650, Soliris), salt, or symptom..."
-            onSearchSubmit={(q) => {
-              const newParams = new URLSearchParams(searchParams);
-              if (q) newParams.set("q", q);
-              else newParams.delete("q");
-              setSearchParams(newParams);
-            }}
-          />
-        </div>
+        {/* Active / Recent Query Chips */}
+        {(urlQuery || recentQueries.length > 0) && (
+          <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+            {urlQuery && (
+              <button
+                type="button"
+                onClick={() => applySearchQuery("")}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-brand-50 text-brand-800 border border-brand-200/80 font-semibold hover:bg-brand-100 transition-colors"
+                aria-label={`Clear active search ${urlQuery}`}
+              >
+                <span>Query: &ldquo;{urlQuery}&rdquo;</span>
+                <X size={11} aria-hidden="true" />
+              </button>
+            )}
 
-        {/* Region Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-100 text-xs">
+            {recentQueries.length > 0 && (
+              <>
+                <span className="inline-flex items-center gap-1 text-ink-muted font-medium ml-1">
+                  <History size={11} aria-hidden="true" /> Recent:
+                </span>
+                {recentQueries.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => applySearchQuery(q)}
+                    className="px-2.5 py-1 rounded-full bg-white/90 text-ink-secondary border border-slate-200/80 hover:border-brand-300 hover:text-navy-900 font-medium transition-colors"
+                  >
+                    {q}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={clearRecentQueries}
+                  className="text-ink-muted hover:text-navy-900 font-semibold px-1.5 py-0.5 rounded transition-colors"
+                >
+                  Clear
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Region Bar & Therapeutic Category Pills */}
+      <section className="surface-elevated rounded-2xl p-4 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-slate-500 font-medium">Search Region:</span>
+            <span className="text-ink-muted font-medium">Search Region:</span>
             <button
               type="button"
               onClick={() => detectLiveLocation(true)}
               disabled={isLocating}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] text-navy-900 bg-teal-50 border border-teal-200 rounded-xl font-semibold hover:bg-teal-100/70 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] text-navy-900 bg-brand-50 border border-brand-200/80 rounded-xl font-semibold hover:bg-brand-100/70 transition-colors"
             >
               <LocateFixed
                 size={13}
                 aria-hidden="true"
-                className={`text-teal-700 ${isLocating ? "animate-spin" : ""}`}
+                className={`text-brand-700 ${isLocating ? "animate-spin" : ""}`}
               />
               <span>{isLocating ? "Locating..." : locationName}</span>
             </button>
@@ -448,7 +640,7 @@ export const SearchPage: React.FC = () => {
                 placeholder="Change locality (e.g. Indiranagar)..."
                 value={areaInput}
                 onChange={(e) => setAreaInput(e.target.value)}
-                className="w-full pl-8 pr-3 py-2 min-h-[38px] text-xs border border-slate-300 rounded-xl bg-surface-canvas focus:bg-white focus:outline-none focus:border-clinical-600"
+                className="w-full pl-8 pr-3 py-2 min-h-[38px] text-xs border border-slate-300 rounded-xl bg-surface-base focus:bg-white focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100 transition-colors"
               />
             </div>
             <button
@@ -461,34 +653,44 @@ export const SearchPage: React.FC = () => {
           </form>
         </div>
 
-        {/* Category Filter Chips */}
         <div
           role="group"
           aria-label="Filter by therapeutic category"
-          className="flex flex-wrap items-center gap-1.5 pb-1"
+          className="flex flex-wrap items-center gap-1.5 pt-2.5 border-t border-slate-100"
         >
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              aria-pressed={selectedCategory === cat}
-              onClick={() => handleCategorySelect(cat)}
-              className={`px-3.5 py-1.5 min-h-[34px] rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
-                selectedCategory === cat
-                  ? "bg-navy-900 text-white shadow-xs"
-                  : "bg-surface-canvas text-slate-600 hover:text-navy-900 hover:bg-surface-subtle border border-slate-200/70"
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
+          {categories.map((cat) => {
+            const active = selectedCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                aria-pressed={active}
+                onClick={() => handleCategorySelect(cat)}
+                className={`relative px-3.5 py-1.5 min-h-[34px] rounded-xl text-xs font-semibold whitespace-nowrap transition-colors ${
+                  active
+                    ? "text-white"
+                    : "bg-surface-base text-ink-secondary hover:text-navy-900 hover:bg-surface-subtle border border-slate-200/70"
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="search-category-pill"
+                    transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-xl bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                  />
+                )}
+                <span className="relative z-10">{cat}</span>
+              </button>
+            );
+          })}
         </div>
       </section>
 
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Desktop Sidebar & Mobile Collapsible Filters */}
-        <aside className="lg:col-span-3 med-card p-5 space-y-4 lg:sticky lg:top-20">
+        <aside className="lg:col-span-3 surface-elevated rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
             <button
               type="button"
@@ -526,32 +728,52 @@ export const SearchPage: React.FC = () => {
                 medicines{urlQuery && <> for &ldquo;<strong>{urlQuery}</strong>&rdquo;</>}
               </span>
 
-              <div className="inline-flex items-center rounded-xl bg-surface-canvas border border-slate-200 p-1 text-xs">
+              <div className="inline-flex items-center rounded-xl bg-slate-900/[0.045] border border-slate-200/80 p-1 text-xs">
                 <button
                   type="button"
                   onClick={() => setViewMode("list")}
                   aria-pressed={viewMode === "list"}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                  className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
                     viewMode === "list"
-                      ? "bg-navy-900 text-white shadow-xs"
-                      : "text-slate-600 hover:text-navy-900"
+                      ? "text-white"
+                      : "text-ink-secondary hover:text-navy-900"
                   }`}
                 >
-                  <LayoutGrid size={13} aria-hidden="true" />
-                  <span>Catalog ({filteredMedicines.length})</span>
+                  {viewMode === "list" && (
+                    <motion.span
+                      layoutId="search-view-pill"
+                      transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    <LayoutGrid size={13} aria-hidden="true" />
+                    <span>Catalog ({filteredMedicines.length})</span>
+                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setViewMode("stores")}
                   aria-pressed={viewMode === "stores"}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                  className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
                     viewMode === "stores"
-                      ? "bg-navy-900 text-white shadow-xs"
-                      : "text-slate-600 hover:text-navy-900"
+                      ? "text-white"
+                      : "text-ink-secondary hover:text-navy-900"
                   }`}
                 >
-                  <Store size={13} aria-hidden="true" />
-                  <span>Compare Stores {currentMedicine ? `(${currentMedicine.name})` : ""}</span>
+                  {viewMode === "stores" && (
+                    <motion.span
+                      layoutId="search-view-pill"
+                      transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    <Store size={13} aria-hidden="true" />
+                    <span>Compare Stores {currentMedicine ? `(${currentMedicine.name})` : ""}</span>
+                  </span>
                 </button>
               </div>
             </div>
@@ -584,7 +806,12 @@ export const SearchPage: React.FC = () => {
           )}
 
           {loadingMedicines && medicines.length === 0 ? (
-            <CardSkeletonGrid count={4} columns="grid-cols-1 md:grid-cols-2" />
+            <CardSkeletonGrid
+              count={4}
+              columns="grid-cols-1 md:grid-cols-2"
+              variant="catalog"
+              showColdStartHint
+            />
           ) : medicinesError && medicines.length === 0 ? (
             <ErrorState
               title="Unable to Load Medicine Catalog"
@@ -592,7 +819,12 @@ export const SearchPage: React.FC = () => {
               onRetry={() => refreshData()}
             />
           ) : loadingPharmacies && viewMode === "stores" && pharmacies.length === 0 ? (
-            <CardSkeletonGrid count={3} columns="grid-cols-1" />
+            <CardSkeletonGrid
+              count={3}
+              columns="grid-cols-1"
+              variant="store"
+              showColdStartHint
+            />
           ) : filteredMedicines.length === 0 ? (
             <EmptyState
               icon={<Pill size={24} aria-hidden="true" />}
@@ -605,118 +837,33 @@ export const SearchPage: React.FC = () => {
               }
             />
           ) : viewMode === "list" ? (
-            /* CATALOG MEDICINE CARDS */
+            /* CATALOG 3D FLIP MEDICINE CARDS (capped stagger ~40ms) */
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredMedicines.map((med) => {
-                const stockStoresCount = pharmacies.filter((p) => {
-                  const st = p.inventory?.[med.id];
-                  return Boolean(
-                    st &&
-                      st.status !== "Out of stock" &&
-                      st.status !== "Unknown" &&
-                      (st.quantity ?? 0) > 0
-                  );
-                }).length;
-                const saved = isMedicineSaved(med.id);
-
-                return (
-                  <article
-                    key={med.id}
-                    className="med-card-interactive flex flex-col justify-between space-y-4 group"
-                  >
-                    <div className="space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="text-[11px] font-semibold text-navy-900 bg-surface-canvas px-2.5 py-0.5 rounded-full border border-slate-200">
-                            {med.category}
-                          </span>
-                          <span className="text-[11px] font-semibold text-clinical-700 bg-clinical-50 px-2.5 py-0.5 rounded-full border border-clinical-100">
-                            {med.form}
-                          </span>
-                          <RxBadge prescriptionRequired={med.prescriptionRequired} />
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => toggleSaveMedicine(med.id)}
-                          aria-pressed={saved}
-                          aria-label={saved ? `Remove ${med.name} from saved` : `Save ${med.name}`}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors shrink-0"
-                        >
-                          <Heart
-                            size={16}
-                            aria-hidden="true"
-                            className={saved ? "text-rose-600 fill-rose-600" : ""}
-                          />
-                        </button>
-                      </div>
-
-                      <div>
-                        <h2 className="text-base font-extrabold text-navy-900 group-hover:text-clinical-700 transition-colors">
-                          <Link to={`/medicine/${med.id}`}>{med.name}</Link>
-                        </h2>
-                        <p className="text-xs text-slate-500 font-semibold mt-0.5">
-                          {med.generic} · {med.strength}
-                        </p>
-                      </div>
-
-                      <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
-                        {med.description}
-                      </p>
-
-                      {med.uses && med.uses.length > 0 && (
-                        <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                          {med.uses.slice(0, 3).map((use, uIdx) => (
-                            <span
-                              key={uIdx}
-                              className="text-[11px] bg-surface-canvas text-slate-600 px-2 py-0.5 rounded-md border border-slate-200/80"
-                            >
-                              {use}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="pt-3.5 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
-                      <div>
-                        <span className="text-sm font-extrabold text-navy-900 tabular-nums block">
-                          From ₹{med.basePrice}
-                        </span>
-                        <span className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
-                          <span
-                            aria-hidden="true"
-                            className={`w-2 h-2 rounded-full ${
-                              stockStoresCount > 0 ? "bg-emerald-500" : "bg-slate-400"
-                            }`}
-                          />
-                          {stockStoresCount > 0
-                            ? `${stockStoresCount} local ${
-                                stockStoresCount === 1 ? "store" : "stores"
-                              } in stock`
-                            : "No active stock listed"}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <Link to={`/medicine/${med.id}`} className="btn-outline btn-sm">
-                          Clinical Info
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFocusedMedicineId(med.id);
-                            setViewMode("stores");
-                          }}
-                          className="btn-primary btn-sm"
-                        >
-                          <Store size={13} aria-hidden="true" /> Compare Stores
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
+              {filteredMedicines.map((med, idx) => (
+                <motion.div
+                  key={med.id}
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: 0.28,
+                    delay: prefersReducedMotion ? 0 : Math.min(idx * 0.04, 0.28),
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className="h-full"
+                >
+                  <MedicineFlipCard
+                    medicine={med}
+                    allMedicines={medicines}
+                    pharmacies={pharmacies}
+                    saved={isMedicineSaved(med.id)}
+                    onToggleSave={toggleSaveMedicine}
+                    onCompareStores={(medicineId) => {
+                      setFocusedMedicineId(medicineId);
+                      setViewMode("stores");
+                    }}
+                  />
+                </motion.div>
+              ))}
             </div>
           ) : (
             /* STORE COMPARISON & PHARMACY RESULTS VIEW */
@@ -877,14 +1024,19 @@ export const SearchPage: React.FC = () => {
 
                   {loadingComparison ? (
                     <div className="p-5">
-                      <CardSkeletonGrid count={2} columns="grid-cols-1 sm:grid-cols-2" />
+                      <CardSkeletonGrid
+                        count={2}
+                        columns="grid-cols-1"
+                        variant="store"
+                        showColdStartHint
+                      />
                     </div>
                   ) : comparisonError ? (
                     <div className="p-4">
                       <ErrorState
                         title="Smart Comparison Failed"
                         message={comparisonError}
-                        onRetry={() => setFocusedMedicineId(currentMedicine.id)}
+                        onRetry={() => setComparisonRetryTick((n) => n + 1)}
                       />
                     </div>
                   ) : comparisonItems.length === 0 ? (
@@ -1028,12 +1180,22 @@ export const SearchPage: React.FC = () => {
                 ) : (
                   <div className="space-y-3">
                     {matchingPharmacies.map((pharmacy, index) => (
-                      <PharmacyCard
+                      <motion.div
                         key={pharmacy.id}
-                        pharmacy={pharmacy}
-                        medicine={currentMedicine}
-                        bestMatch={index === 0 && sortBy === "smart"}
-                      />
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          duration: 0.26,
+                          delay: prefersReducedMotion ? 0 : Math.min(index * 0.04, 0.28),
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
+                      >
+                        <PharmacyCard
+                          pharmacy={pharmacy}
+                          medicine={currentMedicine}
+                          bestMatch={index === 0 && sortBy === "smart"}
+                        />
+                      </motion.div>
                     ))}
                   </div>
                 )}

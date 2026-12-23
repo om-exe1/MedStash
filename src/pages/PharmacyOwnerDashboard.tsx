@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   Store,
   Pill,
@@ -20,10 +21,13 @@ import {
   XCircle,
   History,
   RefreshCw,
+  X,
+  Loader2,
+  Minus,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { api, isAbortError } from "../services/api";
-import { InventoryAuditLogEntry, QrVerificationResult } from "../types/domain";
+import { InventoryAuditLogEntry, QrVerificationResult, Reservation } from "../types/domain";
 import {
   Badge,
   FreshnessBadge,
@@ -32,8 +36,164 @@ import {
   StockStatusBadge,
   VerificationBadge,
 } from "../components/ui/Badge";
-import { DialogModal } from "../components/ui/DialogModal";
 import { CardSkeletonGrid, EmptyState, ErrorState } from "../components/ui/StateViews";
+import { getHoldTimeInfo } from "../utils/holdTime";
+
+const PILL_SPRING = { type: "spring" as const, stiffness: 460, damping: 36, mass: 0.72 };
+const DETENT_SPRING = { type: "spring" as const, stiffness: 560, damping: 28, mass: 0.5 };
+const DRAWER_SPRING = { type: "spring" as const, stiffness: 360, damping: 34, mass: 0.85 };
+
+function getHoldUrgency(res: Reservation): {
+  fraction: number;
+  tone: "emerald" | "amber" | "coral";
+  label: string;
+} {
+  const info = getHoldTimeInfo(res);
+  const tone: "emerald" | "amber" | "coral" =
+    info.tone === "coral" || info.isExpired
+      ? "coral"
+      : info.tone === "amber"
+      ? "amber"
+      : "emerald";
+  return { fraction: info.fraction, tone, label: info.compactLabel };
+}
+
+const CompactHoldRing: React.FC<{ reservation: Reservation }> = ({ reservation }) => {
+  const urgency = getHoldUrgency(reservation);
+  const size = 38;
+  const stroke = 3.5;
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference * (1 - urgency.fraction);
+  const color =
+    urgency.tone === "coral" ? "#E14D43" : urgency.tone === "amber" ? "#D97706" : "#059669";
+  const track =
+    urgency.tone === "coral"
+      ? "rgba(225,77,67,0.18)"
+      : urgency.tone === "amber"
+      ? "rgba(217,119,6,0.2)"
+      : "rgba(5,150,105,0.16)";
+
+  return (
+    <div className="inline-flex items-center gap-2 shrink-0">
+      <div className="relative w-[38px] h-[38px] flex items-center justify-center">
+        <svg width={size} height={size} className="-rotate-90" aria-hidden="true">
+          <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke={track} strokeWidth={stroke} />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke={color}
+            strokeWidth={stroke}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={offset}
+            style={{ transition: "stroke-dashoffset 400ms ease, stroke 300ms ease" }}
+          />
+        </svg>
+        <Clock size={12} aria-hidden="true" style={{ color }} className="absolute" />
+      </div>
+      <span
+        className={`text-[11px] font-bold tabular-nums whitespace-nowrap ${
+          urgency.tone === "coral"
+            ? "text-alert-coral-ink"
+            : urgency.tone === "amber"
+            ? "text-alert-amber-ink"
+            : "text-emeraldTrust-700"
+        }`}
+      >
+        {urgency.label}
+      </span>
+    </div>
+  );
+};
+
+interface TactileStepperProps {
+  value: number;
+  label: string;
+  onDecrement: () => void;
+  onIncrement: () => void;
+  fullWidth?: boolean;
+}
+
+const TactileStepper: React.FC<TactileStepperProps> = ({
+  value,
+  label,
+  onDecrement,
+  onIncrement,
+  fullWidth = false,
+}) => {
+  const prefersReducedMotion = useReducedMotion();
+  return (
+    <div
+      className={`inline-flex items-center rounded-xl border border-slate-300/90 bg-white shadow-contact-sm overflow-hidden ${
+        fullWidth ? "w-full" : ""
+      }`}
+    >
+      <motion.button
+        type="button"
+        whileTap={prefersReducedMotion ? undefined : { scale: 0.88 }}
+        transition={DETENT_SPRING}
+        aria-label={`Decrease quantity of ${label}`}
+        onClick={onDecrement}
+        className="px-2.5 py-2 min-h-[34px] text-ink-secondary hover:text-navy-900 hover:bg-surface-subtle transition-colors inline-flex items-center justify-center"
+      >
+        <Minus size={13} aria-hidden="true" />
+      </motion.button>
+      <span
+        className={`${
+          fullWidth ? "flex-1" : "w-10"
+        } text-center font-extrabold text-navy-900 text-xs tabular-nums select-none`}
+      >
+        {value}
+      </span>
+      <motion.button
+        type="button"
+        whileTap={prefersReducedMotion ? undefined : { scale: 0.88 }}
+        transition={DETENT_SPRING}
+        aria-label={`Increase quantity of ${label}`}
+        onClick={onIncrement}
+        className="px-2.5 py-2 min-h-[34px] text-ink-secondary hover:text-navy-900 hover:bg-surface-subtle transition-colors inline-flex items-center justify-center"
+      >
+        <Plus size={13} aria-hidden="true" />
+      </motion.button>
+    </div>
+  );
+};
+
+interface StockToggleSwitchProps {
+  checked: boolean;
+  label: string;
+  onToggle: () => void;
+}
+
+const StockToggleSwitch: React.FC<StockToggleSwitchProps> = ({ checked, label, onToggle }) => {
+  const prefersReducedMotion = useReducedMotion();
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={`Toggle availability for ${label}`}
+      onClick={onToggle}
+      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 ${
+        checked
+          ? "bg-emeraldTrust-600 border-emeraldTrust-700"
+          : "bg-slate-200 border-slate-300"
+      }`}
+    >
+      <motion.span
+        layout
+        transition={prefersReducedMotion ? { duration: 0 } : DETENT_SPRING}
+        aria-hidden="true"
+        className={`pointer-events-none inline-block h-[18px] w-[18px] rounded-full bg-white shadow-contact-sm ${
+          checked ? "ml-auto" : "mr-auto"
+        }`}
+      />
+    </button>
+  );
+};
 
 export const PharmacyOwnerDashboard: React.FC = () => {
   const {
@@ -95,7 +255,42 @@ export const PharmacyOwnerDashboard: React.FC = () => {
   const [walkinQty, setWalkinQty] = useState<number>(1);
   const [walkinSubmitting, setWalkinSubmitting] = useState<boolean>(false);
   const [busyReservationId, setBusyReservationId] = useState<string | null>(null);
+  const [recentlyDispensedId, setRecentlyDispensedId] = useState<string | null>(null);
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const addBtnRef = useRef<HTMLButtonElement>(null);
+  const drawerCloseBtnRef = useRef<HTMLButtonElement>(null);
+  const recentlyDispensedTimerRef = useRef<number | null>(null);
+  const prefersReducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    return () => {
+      if (recentlyDispensedTimerRef.current !== null) {
+        window.clearTimeout(recentlyDispensedTimerRef.current);
+        recentlyDispensedTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isAddModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const focusTimer = window.setTimeout(() => {
+      drawerCloseBtnRef.current?.focus({ preventScroll: true });
+    }, 60);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsAddModalOpen(false);
+        addBtnRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isAddModalOpen]);
 
   const commitPriceDraft = (medicineId: string, currentPrice: number | null | undefined) => {
     if (!pharmacy) return;
@@ -394,23 +589,23 @@ export const PharmacyOwnerDashboard: React.FC = () => {
 
   return (
     <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-      {/* Pharmacy Store Banner */}
-      <section className="med-section-panel flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Pharmacy Store Banner — crisp layered instrument header */}
+      <section className="surface-glass rounded-3xl p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-start sm:items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-navy-900 text-teal-300 flex items-center justify-center shrink-0 shadow-sm">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-navy-900 to-brand-900 text-brand-300 flex items-center justify-center shrink-0 shadow-contact-sm border border-white/15 specular-top-edge">
             <Store size={24} aria-hidden="true" />
           </div>
           <div className="space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[11px] font-bold text-clinical-700 bg-clinical-50 px-2.5 py-0.5 rounded-full border border-clinical-100">
+              <span className="text-[11px] font-bold text-brand-800 bg-brand-50 px-2.5 py-0.5 rounded-full border border-brand-200/80">
                 Pharmacy Partner Portal
               </span>
               <VerificationBadge pharmacy={pharmacy} />
             </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold text-navy-900">
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-navy-900 tracking-tight">
               {pharmacy.name}
             </h1>
-            <p className="text-xs sm:text-sm text-slate-600">
+            <p className="text-xs sm:text-sm text-ink-secondary">
               {pharmacy.address} · Phone:{" "}
               <strong className="text-navy-900">{pharmacy.phone || "Not listed"}</strong>
             </p>
@@ -425,122 +620,115 @@ export const PharmacyOwnerDashboard: React.FC = () => {
         </Link>
       </section>
 
-      {/* KPI Metrics Row */}
-      <section aria-label="Store metrics" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="med-card p-4 sm:p-5">
-          <div className="flex items-center justify-between text-clinical-700 mb-2">
-            <Pill size={20} aria-hidden="true" />
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+      {/* Calibrated Flat-Elevated KPI Instrument Row (zero tilt for fast scanning) */}
+      <section aria-label="Store metrics" className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+        <div className="surface-elevated rounded-2xl p-4 sm:p-5">
+          <div className="flex items-center justify-between text-brand-700 mb-2">
+            <span className="w-9 h-9 rounded-xl bg-brand-50 border border-brand-200/70 flex items-center justify-center">
+              <Pill size={18} aria-hidden="true" />
+            </span>
+            <span className="text-[10px] font-bold text-ink-muted uppercase tracking-wider">
               Inventory
             </span>
           </div>
           <span className="text-2xl font-extrabold text-navy-900 tabular-nums block">
             {totalItemsCount}
           </span>
-          <span className="text-xs text-slate-600 font-medium">Listed Medications</span>
+          <span className="text-xs text-ink-secondary font-medium">Listed Medications</span>
         </div>
 
-        <div className="med-card p-4 sm:p-5">
-          <div className="flex items-center justify-between text-teal-600 mb-2">
-            <ShoppingBag size={20} aria-hidden="true" />
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+        <div className="surface-elevated rounded-2xl p-4 sm:p-5">
+          <div className="flex items-center justify-between text-emeraldTrust-700 mb-2">
+            <span className="w-9 h-9 rounded-xl bg-emeraldTrust-50 border border-emeraldTrust-100 flex items-center justify-center">
+              <ShoppingBag size={18} aria-hidden="true" />
+            </span>
+            <span className="text-[10px] font-bold text-ink-muted uppercase tracking-wider">
               Active Holds
             </span>
           </div>
           <span className="text-2xl font-extrabold text-navy-900 tabular-nums block">
             {pendingReservations.length}
           </span>
-          <span className="text-xs text-slate-600 font-medium">Awaiting Pickup</span>
+          <span className="text-xs text-ink-secondary font-medium">Awaiting Pickup</span>
         </div>
 
-        <div className="med-card p-4 sm:p-5">
-          <div className="flex items-center justify-between text-navy-700 mb-2">
-            <TrendingUp size={20} aria-hidden="true" />
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+        <div className="surface-elevated rounded-2xl p-4 sm:p-5">
+          <div className="flex items-center justify-between text-clinical-700 mb-2">
+            <span className="w-9 h-9 rounded-xl bg-clinical-50 border border-clinical-100 flex items-center justify-center">
+              <TrendingUp size={18} aria-hidden="true" />
+            </span>
+            <span className="text-[10px] font-bold text-ink-muted uppercase tracking-wider">
               Receivable
             </span>
           </div>
           <span className="text-2xl font-extrabold text-navy-900 tabular-nums block">
             ₹{pendingValue}
           </span>
-          <span className="text-xs text-slate-600 font-medium">Pending Counter Value</span>
+          <span className="text-xs text-ink-secondary font-medium">Pending Counter Value</span>
         </div>
 
-        <div className="med-card p-4 sm:p-5">
-          <div className="flex items-center justify-between text-amber-600 mb-2">
-            <BadgeAlert size={20} aria-hidden="true" />
-            <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+        <div
+          className={`surface-elevated rounded-2xl p-4 sm:p-5 ${
+            lowStockCount > 0 ? "border-alert-amber-border bg-alert-amber-bg/30" : ""
+          }`}
+        >
+          <div className="flex items-center justify-between text-alert-amber-ink mb-2">
+            <span className="w-9 h-9 rounded-xl bg-alert-amber-bg border border-alert-amber-border flex items-center justify-center">
+              <BadgeAlert size={18} aria-hidden="true" />
+            </span>
+            <span className="text-[10px] font-bold text-ink-muted uppercase tracking-wider">
               Alerts
             </span>
           </div>
           <span className="text-2xl font-extrabold text-navy-900 tabular-nums block">
             {lowStockCount}
           </span>
-          <span className="text-xs text-slate-600 font-medium">Low Stock (&le;5 units)</span>
+          <span className="text-xs text-ink-secondary font-medium">Low Stock (&le;5 units)</span>
         </div>
       </section>
 
-      {/* Navigation Tabs */}
+      {/* Navigation Tabs with sliding layoutId spring pill */}
       <div
         role="tablist"
         aria-label="Store portal sections"
-        className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2"
+        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-slate-900/[0.045] border border-slate-200/80"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "inventory"}
-          onClick={() => setActiveTab("inventory")}
-          className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
-            activeTab === "inventory"
-              ? "bg-navy-900 text-white shadow-xs"
-              : "text-slate-600 hover:text-navy-900 hover:bg-white"
-          }`}
-        >
-          <Pill size={15} aria-hidden="true" /> Stock Management ({totalItemsCount})
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "patients"}
-          onClick={() => setActiveTab("patients")}
-          className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
-            activeTab === "patients"
-              ? "bg-navy-900 text-white shadow-xs"
-              : "text-slate-600 hover:text-navy-900 hover:bg-white"
-          }`}
-        >
-          <ShoppingBag size={15} aria-hidden="true" /> Patient Pickups ({pendingReservations.length})
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "walkin"}
-          onClick={() => setActiveTab("walkin")}
-          className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
-            activeTab === "walkin"
-              ? "bg-navy-900 text-white shadow-xs"
-              : "text-slate-600 hover:text-navy-900 hover:bg-white"
-          }`}
-        >
-          <Plus size={15} aria-hidden="true" /> Record Walk-in Sale
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "audit"}
-          onClick={() => setActiveTab("audit")}
-          className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
-            activeTab === "audit"
-              ? "bg-navy-900 text-white shadow-xs"
-              : "text-slate-600 hover:text-navy-900 hover:bg-white"
-          }`}
-        >
-          <History size={15} aria-hidden="true" /> Audit History
-        </button>
+        {(
+          [
+            { key: "inventory", label: `Stock Management (${totalItemsCount})`, icon: Pill },
+            { key: "patients", label: `Patient Pickups (${pendingReservations.length})`, icon: ShoppingBag },
+            { key: "walkin", label: "Record Walk-in Sale", icon: Plus },
+            { key: "audit", label: "Audit History", icon: History },
+          ] as const
+        ).map((tab) => {
+          const active = activeTab === tab.key;
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(tab.key)}
+              className={`relative px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors inline-flex items-center gap-2 ${
+                active ? "text-white" : "text-ink-secondary hover:text-navy-900"
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="owner-tab-pill"
+                  transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-xl bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm specular-top-edge"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-2">
+                <Icon size={15} aria-hidden="true" />
+                <span>{tab.label}</span>
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* TAB 1: Stock Management */}
@@ -568,26 +756,38 @@ export const PharmacyOwnerDashboard: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              {(["all", "Available", "Low stock", "Out of stock"] as const).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  aria-pressed={statusFilter === s}
-                  onClick={() => setStatusFilter(s)}
-                  className={`px-3 py-2 rounded-xl text-xs font-semibold transition-colors ${
-                    statusFilter === s
-                      ? "bg-navy-900 text-white"
-                      : "bg-surface-canvas text-slate-700 hover:bg-surface-subtle border border-slate-200"
-                  }`}
-                >
-                  {s === "all" ? "All Status" : s}
-                </button>
-              ))}
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-900/[0.045] border border-slate-200/80">
+                {(["all", "Available", "Low stock", "Out of stock"] as const).map((s) => {
+                  const active = statusFilter === s;
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setStatusFilter(s)}
+                      className={`relative px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                        active ? "text-white" : "text-ink-secondary hover:text-navy-900"
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="owner-status-pill"
+                          transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                        />
+                      )}
+                      <span className="relative z-10">{s === "all" ? "All Status" : s}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
               <button
+                ref={addBtnRef}
                 type="button"
                 onClick={() => setIsAddModalOpen(true)}
-                className="btn-primary btn-sm ml-auto lg:ml-2"
+                className="btn-teal btn-sm ml-auto lg:ml-1"
               >
                 <Plus size={14} aria-hidden="true" /> Add Medicine
               </button>
@@ -631,19 +831,30 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                     <tbody className="divide-y divide-slate-100 text-slate-700">
                       {storeInventoryList.map(({ medicineId, medicine, stock }) => {
                         if (!medicine) return null;
+                        const isLowStock =
+                          stock.status === "Low stock" ||
+                          (stock.quantity !== null && stock.quantity > 0 && stock.quantity <= 5);
+                        const isAvailable = stock.status === "Available";
                         return (
-                          <tr key={medicineId} className="hover:bg-surface-canvas/60 transition-colors">
+                          <tr
+                            key={medicineId}
+                            className={`transition-colors ${
+                              isLowStock
+                                ? "bg-alert-amber-bg/35 hover:bg-alert-amber-bg/55 shadow-[inset_3px_0_0_#D97706]"
+                                : "hover:bg-surface-base/75"
+                            }`}
+                          >
                             <th scope="row" className="py-3.5 px-4 font-normal text-left">
                               <strong className="text-navy-900 font-bold block text-sm">
                                 {medicine.name}
                               </strong>
-                              <span className="text-slate-500 text-[11px] block">
+                              <span className="text-ink-muted text-[11px] block">
                                 {medicine.generic} · {medicine.strength}
                               </span>
                               <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                                 <FreshnessBadge stock={stock} />
                                 {stock.updateSourceLabel && (
-                                  <span className="text-[10px] text-slate-500">
+                                  <span className="text-[10px] text-ink-muted">
                                     via {stock.updateSourceLabel}
                                   </span>
                                 )}
@@ -652,7 +863,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
 
                             <td className="hidden lg:table-cell py-3.5 px-3">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="px-2 py-0.5 rounded-full bg-surface-canvas border border-slate-200 text-slate-700 text-[11px] font-semibold">
+                                <span className="px-2 py-0.5 rounded-full bg-surface-base border border-slate-200 text-ink-secondary text-[11px] font-semibold">
                                   {medicine.category}
                                 </span>
                                 {medicine.prescriptionRequired && (
@@ -662,69 +873,74 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                             </td>
 
                             <td className="py-3.5 px-3">
-                              <select
-                                aria-label={`Stock status for ${medicine.name}`}
-                                value={stock.status}
-                                onChange={(e) =>
-                                  updatePharmacyStock(pharmacy.id, medicineId, {
-                                    status: e.target.value as
-                                      | "Available"
-                                      | "Low stock"
-                                      | "Out of stock",
-                                  }).catch(() => {})
-                                }
-                                className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-navy-900 font-semibold"
-                              >
-                                <option value="Available">Available</option>
-                                <option value="Low stock">Low stock (&lt;5)</option>
-                                <option value="Out of stock">Out of stock</option>
-                              </select>
+                              <div className="flex items-center gap-2.5">
+                                <StockToggleSwitch
+                                  checked={isAvailable}
+                                  label={medicine.name}
+                                  onToggle={() => {
+                                    if (isAvailable) {
+                                      updatePharmacyStock(pharmacy.id, medicineId, {
+                                        status: "Out of stock",
+                                        quantity: 0,
+                                      }).catch(() => {});
+                                    } else {
+                                      const nextQty = (stock.quantity ?? 0) > 0 ? stock.quantity! : 20;
+                                      updatePharmacyStock(pharmacy.id, medicineId, {
+                                        status: nextQty >= 5 ? "Available" : "Low stock",
+                                        quantity: nextQty,
+                                      }).catch(() => {});
+                                    }
+                                  }}
+                                />
+                                <select
+                                  aria-label={`Stock status for ${medicine.name}`}
+                                  value={stock.status}
+                                  onChange={(e) =>
+                                    updatePharmacyStock(pharmacy.id, medicineId, {
+                                      status: e.target.value as
+                                        | "Available"
+                                        | "Low stock"
+                                        | "Out of stock",
+                                    }).catch(() => {})
+                                  }
+                                  className="px-2.5 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-navy-900 font-semibold focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
+                                >
+                                  <option value="Available">Available</option>
+                                  <option value="Low stock">Low stock (&lt;5)</option>
+                                  <option value="Out of stock">Out of stock</option>
+                                </select>
+                              </div>
                             </td>
 
                             <td className="py-3.5 px-3">
-                              <div className="inline-flex items-center border border-slate-300 rounded-xl overflow-hidden bg-white">
-                                <button
-                                  type="button"
-                                  aria-label={`Decrease quantity of ${medicine.name}`}
-                                  onClick={() => {
-                                    const newQty = Math.max(0, (stock.quantity ?? 0) - 1);
-                                    updatePharmacyStock(pharmacy.id, medicineId, {
-                                      quantity: newQty,
-                                      status:
-                                        newQty === 0
-                                          ? "Out of stock"
-                                          : newQty < 5
-                                          ? "Low stock"
-                                          : "Available",
-                                    }).catch(() => {});
-                                  }}
-                                  className="px-2.5 py-1.5 text-slate-700 hover:bg-surface-subtle font-bold"
-                                >
-                                  -
-                                </button>
-                                <span className="w-10 text-center font-extrabold text-navy-900 text-xs tabular-nums">
-                                  {stock.quantity ?? 0}
-                                </span>
-                                <button
-                                  type="button"
-                                  aria-label={`Increase quantity of ${medicine.name}`}
-                                  onClick={() => {
-                                    const newQty = (stock.quantity ?? 0) + 1;
-                                    updatePharmacyStock(pharmacy.id, medicineId, {
-                                      quantity: newQty,
-                                      status: newQty >= 5 ? "Available" : "Low stock",
-                                    }).catch(() => {});
-                                  }}
-                                  className="px-2.5 py-1.5 text-slate-700 hover:bg-surface-subtle font-bold"
-                                >
-                                  +
-                                </button>
-                              </div>
+                              <TactileStepper
+                                value={stock.quantity ?? 0}
+                                label={medicine.name}
+                                onDecrement={() => {
+                                  const newQty = Math.max(0, (stock.quantity ?? 0) - 1);
+                                  updatePharmacyStock(pharmacy.id, medicineId, {
+                                    quantity: newQty,
+                                    status:
+                                      newQty === 0
+                                        ? "Out of stock"
+                                        : newQty < 5
+                                        ? "Low stock"
+                                        : "Available",
+                                  }).catch(() => {});
+                                }}
+                                onIncrement={() => {
+                                  const newQty = (stock.quantity ?? 0) + 1;
+                                  updatePharmacyStock(pharmacy.id, medicineId, {
+                                    quantity: newQty,
+                                    status: newQty >= 5 ? "Available" : "Low stock",
+                                  }).catch(() => {});
+                                }}
+                              />
                             </td>
 
                             <td className="py-3.5 px-2.5 lg:px-3">
                               <div className="flex items-center gap-1">
-                                <span className="text-slate-500 font-bold">₹</span>
+                                <span className="text-ink-muted font-bold">₹</span>
                                 <input
                                   type="number"
                                   aria-label={`Counter price for ${medicine.name}`}
@@ -741,7 +957,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                                       e.currentTarget.blur();
                                     }
                                   }}
-                                  className="w-16 lg:w-20 px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-navy-900 tabular-nums"
+                                  className="w-16 lg:w-20 px-2 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-navy-900 tabular-nums focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
                                 />
                               </div>
                             </td>
@@ -756,7 +972,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                                       quantity: 0,
                                     }).catch(() => {})
                                   }
-                                  className="btn-danger btn-sm"
+                                  className="btn-danger btn-sm active:scale-[0.97]"
                                 >
                                   Mark Out
                                 </button>
@@ -769,7 +985,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                                       quantity: 20,
                                     }).catch(() => {})
                                   }
-                                  className="btn-secondary btn-sm text-emerald-800 bg-emerald-50 border-emerald-200 hover:bg-emerald-100"
+                                  className="btn-secondary btn-sm text-emeraldTrust-700 bg-emeraldTrust-50 border-emeraldTrust-100 hover:bg-emeraldTrust-100 active:scale-[0.97]"
                                 >
                                   Restock (20)
                                 </button>
@@ -787,14 +1003,22 @@ export const PharmacyOwnerDashboard: React.FC = () => {
               <div className="md:hidden space-y-3">
                 {storeInventoryList.map(({ medicineId, medicine, stock }) => {
                   if (!medicine) return null;
+                  const isLowStock =
+                    stock.status === "Low stock" ||
+                    (stock.quantity !== null && stock.quantity > 0 && stock.quantity <= 5);
                   return (
-                    <div key={medicineId} className="med-card space-y-3 text-xs">
+                    <div
+                      key={medicineId}
+                      className={`surface-elevated rounded-2xl p-4 space-y-3 text-xs ${
+                        isLowStock ? "border-alert-amber-border bg-alert-amber-bg/30 shadow-[inset_3px_0_0_#D97706]" : ""
+                      }`}
+                    >
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <strong className="text-sm font-extrabold text-navy-900 block">
                             {medicine.name}
                           </strong>
-                          <span className="text-[11px] text-slate-500">
+                          <span className="text-[11px] text-ink-muted">
                             {medicine.generic} · {medicine.strength}
                           </span>
                         </div>
@@ -803,53 +1027,39 @@ export const PharmacyOwnerDashboard: React.FC = () => {
 
                       <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
                         <div>
-                          <span className="text-[10px] font-bold uppercase text-slate-500 block mb-1">
+                          <span className="text-[10px] font-bold uppercase text-ink-muted block mb-1">
                             Units
                           </span>
-                          <div className="flex items-center border border-slate-300 rounded-xl bg-white overflow-hidden">
-                            <button
-                              type="button"
-                              aria-label={`Decrease quantity of ${medicine.name}`}
-                              onClick={() => {
-                                const newQty = Math.max(0, (stock.quantity ?? 0) - 1);
-                                updatePharmacyStock(pharmacy.id, medicineId, {
-                                  quantity: newQty,
-                                  status:
-                                    newQty === 0
-                                      ? "Out of stock"
-                                      : newQty < 5
-                                      ? "Low stock"
-                                      : "Available",
-                                }).catch(() => {});
-                              }}
-                              className="px-3 py-2 text-slate-700 hover:bg-surface-subtle font-bold"
-                            >
-                              -
-                            </button>
-                            <span className="flex-1 text-center font-extrabold text-navy-900 tabular-nums">
-                              {stock.quantity ?? 0}
-                            </span>
-                            <button
-                              type="button"
-                              aria-label={`Increase quantity of ${medicine.name}`}
-                              onClick={() => {
-                                const newQty = (stock.quantity ?? 0) + 1;
-                                updatePharmacyStock(pharmacy.id, medicineId, {
-                                  quantity: newQty,
-                                  status: newQty >= 5 ? "Available" : "Low stock",
-                                }).catch(() => {});
-                              }}
-                              className="px-3 py-2 text-slate-700 hover:bg-surface-subtle font-bold"
-                            >
-                              +
-                            </button>
-                          </div>
+                          <TactileStepper
+                            fullWidth
+                            value={stock.quantity ?? 0}
+                            label={medicine.name}
+                            onDecrement={() => {
+                              const newQty = Math.max(0, (stock.quantity ?? 0) - 1);
+                              updatePharmacyStock(pharmacy.id, medicineId, {
+                                quantity: newQty,
+                                status:
+                                  newQty === 0
+                                    ? "Out of stock"
+                                    : newQty < 5
+                                    ? "Low stock"
+                                    : "Available",
+                              }).catch(() => {});
+                            }}
+                            onIncrement={() => {
+                              const newQty = (stock.quantity ?? 0) + 1;
+                              updatePharmacyStock(pharmacy.id, medicineId, {
+                                quantity: newQty,
+                                status: newQty >= 5 ? "Available" : "Low stock",
+                              }).catch(() => {});
+                            }}
+                          />
                         </div>
 
                         <div>
                           <label
                             htmlFor={`mobile-price-${medicineId}`}
-                            className="text-[10px] font-bold uppercase text-slate-500 block mb-1"
+                            className="text-[10px] font-bold uppercase text-ink-muted block mb-1"
                           >
                             Price (₹)
                           </label>
@@ -1021,94 +1231,159 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                 description="Active patient holds placed against your inventory will appear here."
               />
             ) : (
-              <div className="space-y-3">
-                {pendingReservations.map((res) => (
-                  <article
-                    key={res.id}
-                    className="med-card flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs"
-                  >
-                    <div className="space-y-1.5">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono font-extrabold text-navy-900 bg-surface-canvas px-2.5 py-0.5 rounded-lg border border-slate-200 tabular-nums">
-                          {res.code}
-                        </span>
-                        <ReservationStatusBadge status={res.status} />
-                        <span className="font-bold text-navy-900 text-sm">{res.patientName}</span>
-                        {res.patientPhone && (
-                          <a
-                            href={`tel:${res.patientPhone}`}
-                            className="text-clinical-700 hover:underline inline-flex items-center gap-1 font-semibold"
-                          >
-                            <Phone size={12} aria-hidden="true" /> {res.patientPhone}
-                          </a>
-                        )}
-                      </div>
+              <motion.div layout className="space-y-3">
+                <AnimatePresence initial={false}>
+                  {pendingReservations.map((res) => {
+                    const urgency = getHoldUrgency(res);
+                    const railClass =
+                      urgency.tone === "coral"
+                        ? "border-l-alert-coral"
+                        : urgency.tone === "amber"
+                        ? "border-l-alert-amber"
+                        : "border-l-emeraldTrust-600";
+                    const isBusy = busyReservationId === res.id;
+                    const justDispensed = recentlyDispensedId === res.id;
 
-                      <div className="text-slate-700">
-                        Reserved:{" "}
-                        <strong className="text-navy-900">
-                          {res.quantity}x {res.medicineName}
-                        </strong>
-                        {res.medicineStrength ? ` (${res.medicineStrength})` : ""}
-                      </div>
-                      <div className="text-slate-500 text-[11px] inline-flex items-center gap-1">
-                        <Clock size={12} aria-hidden="true" /> Deadline: {res.pickupDeadline}
-                      </div>
-                    </div>
+                    return (
+                      <motion.article
+                        key={res.id}
+                        layout
+                        initial={prefersReducedMotion ? false : { opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, x: 24, scale: 0.98 }}
+                        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                        className={`surface-elevated rounded-2xl p-4 sm:p-5 border-l-4 ${railClass} flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs`}
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-extrabold text-navy-900 bg-surface-base px-2.5 py-0.5 rounded-lg border border-slate-200 tabular-nums">
+                              {res.code}
+                            </span>
+                            <ReservationStatusBadge status={res.status} />
+                            <span className="font-bold text-navy-900 text-sm">{res.patientName}</span>
+                            {res.patientPhone && (
+                              <a
+                                href={`tel:${res.patientPhone}`}
+                                className="text-brand-700 hover:underline inline-flex items-center gap-1 font-semibold"
+                              >
+                                <Phone size={12} aria-hidden="true" /> {res.patientPhone}
+                              </a>
+                            )}
+                          </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 pt-3 sm:pt-0">
-                      <div className="text-left sm:text-right">
-                        <span className="text-[10px] text-slate-500 uppercase font-bold block">
-                          Collect
-                        </span>
-                        <span className="text-lg font-extrabold text-navy-900 tabular-nums">
-                          ₹{res.totalPrice}
-                        </span>
-                      </div>
+                          <div className="text-ink-secondary">
+                            Reserved:{" "}
+                            <strong className="text-navy-900">
+                              {res.quantity}x {res.medicineName}
+                            </strong>
+                            {res.medicineStrength ? ` (${res.medicineStrength})` : ""}
+                          </div>
+                          <div className="flex items-center gap-3 flex-wrap pt-0.5">
+                            <CompactHoldRing reservation={res} />
+                            <span className="text-ink-muted text-[11px]">
+                              Deadline: {res.pickupDeadline}
+                            </span>
+                          </div>
+                        </div>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={busyReservationId === res.id}
-                          onClick={async () => {
-                            if (busyReservationId) return;
-                            setBusyReservationId(res.id);
-                            try {
-                              await completeReservation(res.id);
-                            } catch {
-                              // Toast handled
-                            } finally {
-                              setBusyReservationId(null);
-                            }
-                          }}
-                          className="btn-primary btn-sm"
-                        >
-                          <PackageCheck size={14} aria-hidden="true" />
-                          <span>{busyReservationId === res.id ? "Dispensing..." : "Dispense"}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyReservationId === res.id}
-                          onClick={async () => {
-                            if (busyReservationId) return;
-                            setBusyReservationId(res.id);
-                            try {
-                              await cancelReservation(res.id);
-                            } catch {
-                              // Toast handled
-                            } finally {
-                              setBusyReservationId(null);
-                            }
-                          }}
-                          className="btn-danger btn-sm"
-                        >
-                          {busyReservationId === res.id ? "Cancelling..." : "Cancel"}
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                ))}
-              </div>
+                        <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 pt-3 sm:pt-0 shrink-0">
+                          <div className="text-left sm:text-right">
+                            <span className="text-[10px] text-ink-muted uppercase font-bold block">
+                              Collect
+                            </span>
+                            <span className="text-lg font-extrabold text-navy-900 tabular-nums">
+                              ₹{res.totalPrice}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy || justDispensed}
+                              onClick={async () => {
+                                if (busyReservationId) return;
+                                setBusyReservationId(res.id);
+                                try {
+                                  await completeReservation(res.id);
+                                  setRecentlyDispensedId(res.id);
+                                  if (recentlyDispensedTimerRef.current !== null) {
+                                    window.clearTimeout(recentlyDispensedTimerRef.current);
+                                  }
+                                  recentlyDispensedTimerRef.current = window.setTimeout(
+                                    () => setRecentlyDispensedId((prev) => (prev === res.id ? null : prev)),
+                                    900
+                                  );
+                                } catch {
+                                  // Toast handled
+                                } finally {
+                                  setBusyReservationId(null);
+                                }
+                              }}
+                              className="btn-teal btn-sm min-w-[104px] active:scale-[0.97]"
+                            >
+                              <AnimatePresence mode="wait" initial={false}>
+                                {justDispensed ? (
+                                  <motion.span
+                                    key="done"
+                                    initial={{ scale: 0.7, opacity: 0 }}
+                                    animate={{ scale: 1, opacity: 1 }}
+                                    exit={{ scale: 0.7, opacity: 0 }}
+                                    transition={{ duration: 0.14 }}
+                                    className="inline-flex items-center gap-1.5"
+                                  >
+                                    <CheckCircle2 size={14} aria-hidden="true" />
+                                    <span>Dispensed</span>
+                                  </motion.span>
+                                ) : isBusy ? (
+                                  <motion.span
+                                    key="busy"
+                                    initial={{ opacity: 0 }}
+                                    animate={{ opacity: 1 }}
+                                    exit={{ opacity: 0 }}
+                                    className="inline-flex items-center gap-1.5"
+                                  >
+                                    <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                                    <span>Updating...</span>
+                                  </motion.span>
+                                ) : (
+                                  <motion.span
+                                    key="idle"
+                                    initial={{ opacity: 0 }}
+                                    animate={{ opacity: 1 }}
+                                    exit={{ opacity: 0 }}
+                                    className="inline-flex items-center gap-1.5"
+                                  >
+                                    <PackageCheck size={14} aria-hidden="true" />
+                                    <span>Dispense</span>
+                                  </motion.span>
+                                )}
+                              </AnimatePresence>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                if (busyReservationId) return;
+                                setBusyReservationId(res.id);
+                                try {
+                                  await cancelReservation(res.id);
+                                } catch {
+                                  // Toast handled
+                                } finally {
+                                  setBusyReservationId(null);
+                                }
+                              }}
+                              className="btn-danger btn-sm active:scale-[0.97]"
+                            >
+                              {isBusy ? "Cancelling..." : "Cancel"}
+                            </button>
+                          </div>
+                        </div>
+                      </motion.article>
+                    );
+                  })}
+                </AnimatePresence>
+              </motion.div>
             )}
           </div>
 
@@ -1376,208 +1651,268 @@ export const PharmacyOwnerDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Add Medicine Native Dialog */}
-      <DialogModal
-        open={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
-        titleId={addModalTitleId}
-        maxWidthClass="max-w-md"
-        closeLabel="Close add medicine modal"
-      >
-        <div className="space-y-4">
-          <div className="pr-8">
-            <h1 id={addModalTitleId} className="text-lg font-extrabold text-navy-900">
-              Add Medicine to Store
-            </h1>
-            <p className="text-xs text-slate-600 mt-0.5">
-              Publish catalog stock and counter pricing for {pharmacy.name}.
-            </p>
-          </div>
+      {/* Spring-Animated Frosted Glass Slide-Over Drawer for Add Medicine */}
+      <AnimatePresence>
+        {isAddModalOpen && (
+          <>
+            <motion.div
+              key="owner-add-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={() => {
+                setIsAddModalOpen(false);
+                addBtnRef.current?.focus();
+              }}
+              aria-hidden="true"
+              className="fixed inset-0 z-[1140] bg-navy-950/45 sm:backdrop-blur-[3px]"
+            />
 
-          <div className="grid grid-cols-2 rounded-xl bg-surface-canvas border border-slate-200 p-1 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => setModalMode("directory")}
-              className={`py-2 rounded-lg transition-colors ${
-                modalMode === "directory"
-                  ? "bg-navy-900 text-white shadow-xs"
-                  : "text-slate-600 hover:text-navy-900"
-              }`}
+            <motion.aside
+              key="owner-add-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={addModalTitleId}
+              initial={prefersReducedMotion ? { opacity: 0 } : { x: "100%", opacity: 0.9 }}
+              animate={prefersReducedMotion ? { opacity: 1 } : { x: 0, opacity: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { x: "100%", opacity: 0.9 }}
+              transition={prefersReducedMotion ? { duration: 0.12 } : DRAWER_SPRING}
+              className="fixed top-3 right-3 bottom-3 w-[min(28rem,calc(100dvw-1.5rem))] z-[1150] surface-glass rounded-3xl p-5 sm:p-6 overflow-y-auto overscroll-contain shadow-contact-lg flex flex-col gap-5"
+              style={{ backgroundColor: "var(--surface-glass-strong)" }}
             >
-              From Directory
-            </button>
-            <button
-              type="button"
-              onClick={() => setModalMode("new")}
-              className={`py-2 rounded-lg transition-colors ${
-                modalMode === "new"
-                  ? "bg-navy-900 text-white shadow-xs"
-                  : "text-slate-600 hover:text-navy-900"
-              }`}
-            >
-              + Create New
-            </button>
-          </div>
-
-          <form onSubmit={handleAddMedicineSubmit} className="space-y-4">
-            {modalMode === "directory" ? (
-              <div>
-                <label htmlFor="select-directory-med" className="med-label">
-                  Select Medicine from Catalog
-                </label>
-                <select
-                  id="select-directory-med"
-                  required={modalMode === "directory"}
-                  value={selectedMedToAdd}
-                  onChange={(e) => {
-                    setSelectedMedToAdd(e.target.value);
-                    const found = medicines.find((m) => m.id === e.target.value);
-                    if (found) setAddPrice(found.basePrice);
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200/70">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-brand-700 block">
+                    Inventory Update
+                  </span>
+                  <h1 id={addModalTitleId} className="text-lg font-extrabold text-navy-900">
+                    Add Medicine to Store
+                  </h1>
+                  <p className="text-xs text-ink-secondary mt-0.5">
+                    Publish catalog stock and counter pricing for {pharmacy.name}.
+                  </p>
+                </div>
+                <button
+                  ref={drawerCloseBtnRef}
+                  type="button"
+                  onClick={() => {
+                    setIsAddModalOpen(false);
+                    addBtnRef.current?.focus();
                   }}
-                  className="med-select"
+                  aria-label="Close add medicine drawer"
+                  className="p-2 min-w-[38px] min-h-[38px] inline-flex items-center justify-center rounded-xl text-ink-secondary hover:text-navy-900 hover:bg-slate-900/5 transition-colors shrink-0"
                 >
-                  <option value="">-- Choose a medicine --</option>
-                  {medicines.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({m.generic}, {m.strength})
-                    </option>
-                  ))}
-                </select>
+                  <X size={18} aria-hidden="true" />
+                </button>
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div>
-                  <label htmlFor="custom-med-name" className="med-label">
-                    Medicine Brand Name
-                  </label>
-                  <input
-                    id="custom-med-name"
-                    type="text"
-                    required={modalMode === "new"}
-                    placeholder="e.g. Paracetamol 500"
-                    value={customMedName}
-                    onChange={(e) => setCustomMedName(e.target.value)}
-                    className="med-input"
-                  />
-                </div>
 
-                <div>
-                  <label htmlFor="custom-med-generic" className="med-label">
-                    Generic / Salt Formula
-                  </label>
-                  <input
-                    id="custom-med-generic"
-                    type="text"
-                    required={modalMode === "new"}
-                    placeholder="e.g. Paracetamol IP"
-                    value={customMedGeneric}
-                    onChange={(e) => setCustomMedGeneric(e.target.value)}
-                    className="med-input"
-                  />
-                </div>
+              <div className="relative grid grid-cols-2 rounded-xl bg-slate-900/[0.045] border border-slate-200/80 p-1 text-xs font-semibold">
+                {(
+                  [
+                    { key: "directory", label: "From Directory" },
+                    { key: "new", label: "+ Create New" },
+                  ] as const
+                ).map((modeTab) => {
+                  const active = modalMode === modeTab.key;
+                  return (
+                    <button
+                      key={modeTab.key}
+                      type="button"
+                      onClick={() => setModalMode(modeTab.key)}
+                      className={`relative py-2 rounded-lg transition-colors ${
+                        active ? "text-white" : "text-ink-secondary hover:text-navy-900"
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="owner-modal-mode-pill"
+                          transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                        />
+                      )}
+                      <span className="relative z-10">{modeTab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="custom-med-strength" className="med-label">
-                      Strength
-                    </label>
-                    <input
-                      id="custom-med-strength"
-                      type="text"
-                      value={customMedStrength}
-                      onChange={(e) => setCustomMedStrength(e.target.value)}
-                      className="med-input"
-                    />
+              <form onSubmit={handleAddMedicineSubmit} className="space-y-4 flex-1 flex flex-col justify-between">
+                <div className="space-y-4">
+                  {modalMode === "directory" ? (
+                    <div>
+                      <label htmlFor="select-directory-med" className="med-label">
+                        Select Medicine from Catalog
+                      </label>
+                      <select
+                        id="select-directory-med"
+                        required={modalMode === "directory"}
+                        value={selectedMedToAdd}
+                        onChange={(e) => {
+                          setSelectedMedToAdd(e.target.value);
+                          const found = medicines.find((m) => m.id === e.target.value);
+                          if (found) setAddPrice(found.basePrice);
+                        }}
+                        className="med-select"
+                      >
+                        <option value="">-- Choose a medicine --</option>
+                        {medicines.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name} ({m.generic}, {m.strength})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div>
+                        <label htmlFor="custom-med-name" className="med-label">
+                          Medicine Brand Name
+                        </label>
+                        <input
+                          id="custom-med-name"
+                          type="text"
+                          required={modalMode === "new"}
+                          placeholder="e.g. Paracetamol 500"
+                          value={customMedName}
+                          onChange={(e) => setCustomMedName(e.target.value)}
+                          className="med-input"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="custom-med-generic" className="med-label">
+                          Generic / Salt Formula
+                        </label>
+                        <input
+                          id="custom-med-generic"
+                          type="text"
+                          required={modalMode === "new"}
+                          placeholder="e.g. Paracetamol IP"
+                          value={customMedGeneric}
+                          onChange={(e) => setCustomMedGeneric(e.target.value)}
+                          className="med-input"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label htmlFor="custom-med-strength" className="med-label">
+                            Strength
+                          </label>
+                          <input
+                            id="custom-med-strength"
+                            type="text"
+                            value={customMedStrength}
+                            onChange={(e) => setCustomMedStrength(e.target.value)}
+                            className="med-input"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="custom-med-category" className="med-label">
+                            Category
+                          </label>
+                          <select
+                            id="custom-med-category"
+                            value={customMedCategory}
+                            onChange={(e) => setCustomMedCategory(e.target.value as any)}
+                            className="med-select"
+                          >
+                            <option value="Pain relief">Pain relief</option>
+                            <option value="Antibiotic">Antibiotic</option>
+                            <option value="Allergy">Allergy</option>
+                            <option value="Cold & flu">Cold &amp; flu</option>
+                            <option value="Digestive">Digestive</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <label className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer pt-1 font-medium">
+                        <input
+                          type="checkbox"
+                          checked={customMedRx}
+                          onChange={(e) => setCustomMedRx(e.target.checked)}
+                          className="w-4 h-4 rounded accent-brand-600"
+                        />
+                        <span>Requires Doctor&apos;s Prescription (Rx)</span>
+                      </label>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="add-qty" className="med-label">
+                        Initial Quantity
+                      </label>
+                      <input
+                        id="add-qty"
+                        type="number"
+                        min="1"
+                        required
+                        value={addQuantity}
+                        onChange={(e) => setAddQuantity(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                        className="med-input tabular-nums"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="add-price" className="med-label">
+                        Counter Price (₹)
+                      </label>
+                      <input
+                        id="add-price"
+                        type="number"
+                        min="1"
+                        step="any"
+                        required
+                        value={addPrice}
+                        onChange={(e) => setAddPrice(Math.max(1, parseFloat(e.target.value) || 1))}
+                        className="med-input tabular-nums"
+                      />
+                    </div>
                   </div>
+
                   <div>
-                    <label htmlFor="custom-med-category" className="med-label">
-                      Category
+                    <label htmlFor="add-status" className="med-label">
+                      Availability Status
                     </label>
                     <select
-                      id="custom-med-category"
-                      value={customMedCategory}
-                      onChange={(e) => setCustomMedCategory(e.target.value as any)}
+                      id="add-status"
+                      value={addStatus}
+                      onChange={(e) => setAddStatus(e.target.value as "Available" | "Low stock")}
                       className="med-select"
                     >
-                      <option value="Pain relief">Pain relief</option>
-                      <option value="Antibiotic">Antibiotic</option>
-                      <option value="Allergy">Allergy</option>
-                      <option value="Cold & flu">Cold &amp; flu</option>
-                      <option value="Digestive">Digestive</option>
+                      <option value="Available">Available (In Stock)</option>
+                      <option value="Low stock">Low stock (&lt;5 units)</option>
                     </select>
                   </div>
                 </div>
 
-                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-1 font-medium">
-                  <input
-                    type="checkbox"
-                    checked={customMedRx}
-                    onChange={(e) => setCustomMedRx(e.target.checked)}
-                    className="w-4 h-4 rounded accent-clinical-700"
-                  />
-                  <span>Requires Doctor&apos;s Prescription (Rx)</span>
-                </label>
-              </div>
-            )}
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="add-qty" className="med-label">
-                  Initial Quantity
-                </label>
-                <input
-                  id="add-qty"
-                  type="number"
-                  min="1"
-                  required
-                  value={addQuantity}
-                  onChange={(e) => setAddQuantity(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                  className="med-input tabular-nums"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="add-price" className="med-label">
-                  Counter Price (₹)
-                </label>
-                <input
-                  id="add-price"
-                  type="number"
-                  min="1"
-                  step="any"
-                  required
-                  value={addPrice}
-                  onChange={(e) => setAddPrice(Math.max(1, parseFloat(e.target.value) || 1))}
-                  className="med-input tabular-nums"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="add-status" className="med-label">
-                Availability Status
-              </label>
-              <select
-                id="add-status"
-                value={addStatus}
-                onChange={(e) => setAddStatus(e.target.value as "Available" | "Low stock")}
-                className="med-select"
-              >
-                <option value="Available">Available (In Stock)</option>
-                <option value="Low stock">Low stock (&lt;5 units)</option>
-              </select>
-            </div>
-
-            <button
-              type="submit"
-              disabled={modalMode === "directory" ? !selectedMedToAdd : !customMedName.trim()}
-              className="btn-primary w-full"
-            >
-              {modalMode === "directory" ? "Add to Store Inventory" : "Create & Add to Store"}
-            </button>
-          </form>
-        </div>
-      </DialogModal>
+                <div className="pt-4 border-t border-slate-200/70 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAddModalOpen(false);
+                      addBtnRef.current?.focus();
+                    }}
+                    className="btn-outline"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={modalMode === "directory" ? !selectedMedToAdd : !customMedName.trim()}
+                    className="btn-teal flex-1"
+                  >
+                    {modalMode === "directory" ? "Add to Store Inventory" : "Create & Add to Store"}
+                  </button>
+                </div>
+              </form>
+            </motion.aside>
+          </>
+        )}
+      </AnimatePresence>
     </main>
   );
 };

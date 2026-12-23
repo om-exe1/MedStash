@@ -4,20 +4,16 @@ import {
   ShieldCheck,
   MapPin,
   Check,
-  Copy,
-  CheckCheck,
   ExternalLink,
   AlertCircle,
   Upload,
   FileCheck,
-  Phone,
-  Navigation,
-  Printer,
   LogIn,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import { Reservation } from "../types/domain";
 import { DialogModal } from "./ui/DialogModal";
-import { ReservationQrCode } from "./ui/ReservationQrCode";
+import { CounterHoldPass } from "./ui/CounterHoldPass";
 
 export const ReservationModal: React.FC = () => {
   const {
@@ -35,14 +31,11 @@ export const ReservationModal: React.FC = () => {
   const [patientPhone, setPatientPhone] = useState("");
   const [timeSlot, setTimeSlot] = useState("Today within 2 hours");
   const [step, setStep] = useState<"form" | "confirmed">("form");
-  const [lastCode, setLastCode] = useState("");
-  const [confirmedQrPayload, setConfirmedQrPayload] = useState("");
-  const [confirmedTotal, setConfirmedTotal] = useState<number>(0);
+  const [confirmedReservation, setConfirmedReservation] = useState<Reservation | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const submitLockRef = useRef(false);
   const idempotencyKeyRef = useRef<string>("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [rxFileName, setRxFileName] = useState<string | null>(null);
   const [rxImagePreview, setRxImagePreview] = useState<string | null>(null);
 
@@ -73,7 +66,7 @@ export const ReservationModal: React.FC = () => {
     setStep("form");
     setQuantity(1);
     setErrorMsg(null);
-    setCopied(false);
+    setConfirmedReservation(null);
     setRxFileName(null);
     setRxImagePreview(null);
     idempotencyKeyRef.current = "";
@@ -142,9 +135,7 @@ export const ReservationModal: React.FC = () => {
         timeSlot,
         idempotencyKey: idempotencyKeyRef.current,
       });
-      setLastCode(res.code);
-      setConfirmedQrPayload(res.qrPayload || `MEDSTASH:${res.code}:${res.qrToken || res.code}`);
-      setConfirmedTotal(res.totalPrice);
+      setConfirmedReservation(res);
       setStep("confirmed");
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Could not confirm reservation");
@@ -153,13 +144,6 @@ export const ReservationModal: React.FC = () => {
       submitLockRef.current = false;
       setSubmitting(false);
     }
-  };
-
-  const handleCopyCode = () => {
-    navigator.clipboard.writeText(lastCode);
-    setCopied(true);
-    addToast("Pass Code Copied", `Pickup pass ${lastCode} copied to clipboard`, "info");
-    setTimeout(() => setCopied(false), 2500);
   };
 
   const directionsDest =
@@ -410,116 +394,45 @@ export const ReservationModal: React.FC = () => {
             </button>
           </div>
         </form>
-      ) : (
-        <div className="text-center space-y-4 py-1">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
-            <Check size={24} aria-hidden="true" />
-          </div>
-
-          <div className="space-y-1">
-            <h1 id={titleId} className="text-xl font-extrabold text-navy-900">
-              Counter Hold Confirmed
-            </h1>
-            <p className="text-xs text-slate-600">
-              Reserved at <strong className="text-navy-900">{pharmacy.name}</strong> for 24 hours.
-            </p>
-          </div>
-
-          <div className="bg-navy-900 text-white rounded-2xl p-5 max-w-sm mx-auto space-y-3 shadow-sm">
-            <span className="text-[11px] font-bold text-teal-300 uppercase tracking-wider block">
-              Pickup QR &amp; Pass Code
+      ) : confirmedReservation ? (
+        <div className="space-y-4 py-1">
+          <div className="text-center space-y-1 pr-6">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emeraldTrust-700 bg-emeraldTrust-50 border border-emeraldTrust-100 px-2.5 py-0.5 rounded-full">
+              <Check size={12} aria-hidden="true" /> Hold Confirmed
             </span>
-            <ReservationQrCode
-              value={confirmedQrPayload || `MEDSTASH:${lastCode}`}
-              size={140}
-              label={`Pickup QR code for ${lastCode}`}
-            />
-            <div className="text-2xl font-mono font-extrabold tracking-widest tabular-nums">
-              {lastCode}
-            </div>
-            <p className="text-[11px] text-slate-300">
-              Show this QR code or pass code at the pharmacy counter
+            <h1 id={titleId} className="text-xl font-extrabold text-navy-900">
+              Counter Hold Pass Ready
+            </h1>
+            <p className="text-xs text-ink-secondary">
+              Reserved at <strong className="text-navy-900">{pharmacy.name}</strong>.
             </p>
-            <div className="flex items-center justify-center gap-2 pt-1">
+          </div>
+
+          <CounterHoldPass
+            reservation={confirmedReservation}
+            genericName={medicine.generic}
+            prescriptionRequired={medicine.prescriptionRequired}
+            directionsUrl={directionsUrl}
+            onCopy={(code) =>
+              addToast("Pass Code Copied", `Pickup pass ${code} copied to clipboard`, "info")
+            }
+            onClose={handleClose}
+            secondaryAction={
               <button
                 type="button"
-                onClick={handleCopyCode}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-800 hover:bg-navy-700 text-xs font-semibold text-white border border-navy-700 transition-colors"
+                onClick={() => {
+                  handleClose();
+                  navigate("/dashboard");
+                }}
+                className="btn-secondary flex-1 min-h-[42px]"
               >
-                {copied ? (
-                  <CheckCheck size={13} className="text-teal-300" aria-hidden="true" />
-                ) : (
-                  <Copy size={13} aria-hidden="true" />
-                )}
-                <span>{copied ? "Copied!" : "Copy Code"}</span>
+                <span>Dashboard</span>
+                <ExternalLink size={13} aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-navy-800 hover:bg-navy-700 text-xs font-semibold text-white border border-navy-700 transition-colors"
-              >
-                <Printer size={13} aria-hidden="true" /> Print Pass
-              </button>
-            </div>
-          </div>
-
-          <div className="bg-surface-canvas border border-slate-200 rounded-2xl p-3.5 text-left text-xs space-y-2 max-w-sm mx-auto">
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-500">Medication</span>
-              <span className="font-bold text-navy-900">
-                {quantity}x {medicine.name}
-              </span>
-            </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-500">Pharmacy</span>
-              <span className="font-bold text-navy-900">{pharmacy.name}</span>
-            </div>
-            <div className="flex justify-between gap-2">
-              <span className="text-slate-500">Address</span>
-              <span className="text-slate-700 truncate max-w-[200px]">{pharmacy.address}</span>
-            </div>
-            <div className="flex justify-between gap-2 pt-2 border-t border-slate-200">
-              <span className="text-slate-600 font-bold">Pay on Pickup</span>
-              <span className="font-extrabold text-navy-900 tabular-nums">
-                ₹{confirmedTotal || totalPrice}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-center gap-2 max-w-sm mx-auto">
-            <a
-              href={directionsUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-outline btn-sm flex-1"
-            >
-              <Navigation size={13} aria-hidden="true" /> Get Route
-            </a>
-            {pharmacy.phone && (
-              <a href={`tel:${pharmacy.phone}`} className="btn-outline btn-sm flex-1">
-                <Phone size={13} aria-hidden="true" /> Call Chemist
-              </a>
-            )}
-          </div>
-
-          <div className="flex items-center justify-center gap-3 pt-1">
-            <button type="button" onClick={handleClose} className="btn-primary btn-sm">
-              Done
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                handleClose();
-                navigate("/dashboard");
-              }}
-              className="btn-secondary btn-sm"
-            >
-              <span>View Dashboard</span>
-              <ExternalLink size={13} aria-hidden="true" />
-            </button>
-          </div>
+            }
+          />
         </div>
-      )}
+      ) : null}
     </DialogModal>
   );
 };

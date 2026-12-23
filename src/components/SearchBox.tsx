@@ -103,7 +103,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
       <search>
         <form
           onSubmit={handleSubmit}
-          className={`flex items-center bg-white border border-slate-300 rounded-2xl shadow-card transition-all focus-within:border-clinical-600 focus-within:ring-4 focus-within:ring-clinical-100/80 ${
+          className={`flex items-center bg-white border border-slate-300/90 rounded-2xl shadow-contact-sm transition-all focus-within:border-brand-600 focus-within:ring-4 focus-within:ring-brand-100/80 ${
             large ? "p-1.5 sm:p-2" : "p-1"
           }`}
         >

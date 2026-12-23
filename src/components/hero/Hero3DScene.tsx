@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 
 interface Hero3DSceneProps {
@@ -6,336 +7,450 @@ interface Hero3DSceneProps {
   onUnsupported?: () => void;
 }
 
-function createDualToneCapsule(
-  capColor: number,
-  bodyColor: number,
-  scale: number
-): THREE.Group {
-  const group = new THREE.Group();
-
-  const radius = 0.22 * scale;
-  const halfLen = 0.24 * scale;
-
-  const capGeo = new THREE.SphereGeometry(radius, 24, 16, 0, Math.PI * 2, 0, Math.PI / 2);
-  const cylGeo = new THREE.CylinderGeometry(radius, radius, halfLen, 24);
-
-  const capMat = new THREE.MeshPhysicalMaterial({
-    color: capColor,
-    roughness: 0.2,
-    metalness: 0.05,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.15,
-  });
-
-  const bodyMat = new THREE.MeshPhysicalMaterial({
-    color: bodyColor,
-    roughness: 0.22,
-    metalness: 0.12,
-    clearcoat: 0.9,
-    clearcoatRoughness: 0.12,
-  });
-
-  const topCyl = new THREE.Mesh(cylGeo, capMat);
-  topCyl.position.y = halfLen * 0.5;
-  const topDome = new THREE.Mesh(capGeo, capMat);
-  topDome.position.y = halfLen;
-
-  const botCyl = new THREE.Mesh(cylGeo, bodyMat);
-  botCyl.position.y = -halfLen * 0.5;
-  const botDome = new THREE.Mesh(capGeo, bodyMat);
-  botDome.rotation.x = Math.PI;
-  botDome.position.y = -halfLen;
-
-  group.add(topCyl, topDome, botCyl, botDome);
-  return group;
+interface OrbitalPinSpec {
+  angle: number;
+  radius: number;
+  color: string;
+  coreColor: string;
+  ring: "inner" | "outer";
+  scale: number;
 }
 
-const Hero3DScene: React.FC<Hero3DSceneProps> = ({ paused, onUnsupported }) => {
-  const mountRef = useRef<HTMLDivElement>(null);
-  const pausedRef = useRef(paused);
-  const syncLoopRef = useRef<(() => void) | null>(null);
+const PIN_SPECS: OrbitalPinSpec[] = [
+  { angle: 0.45, radius: 1.72, color: "#10b981", coreColor: "#ecfdf5", ring: "inner", scale: 1.0 },
+  { angle: 3.3, radius: 1.72, color: "#38bdf8", coreColor: "#f0f9ff", ring: "inner", scale: 0.86 },
+  { angle: 5.15, radius: 2.12, color: "#14b8a6", coreColor: "#f0fdfa", ring: "outer", scale: 0.94 },
+];
 
-  useEffect(() => {
-    pausedRef.current = paused;
-    syncLoopRef.current?.();
-  }, [paused]);
+const MICRO_PELLET_SPECS = [
+  { pos: [-0.14, 0.24, 0.08], r: 0.075, color: "#0d9488" },
+  { pos: [0.13, 0.16, -0.06], r: 0.07, color: "#f8fafc" },
+  { pos: [0.02, 0.42, -0.05], r: 0.068, color: "#10b981" },
+  { pos: [-0.08, 0.52, 0.09], r: 0.06, color: "#93c5fd" },
+  { pos: [0.11, 0.34, 0.1], r: 0.058, color: "#5eead4" },
+  { pos: [-0.12, 0.12, -0.1], r: 0.062, color: "#e2e8f0" },
+  { pos: [0.03, 0.26, 0.15], r: 0.052, color: "#f8fafc" },
+  { pos: [-0.02, 0.41, -0.14], r: 0.056, color: "#0f766e" },
+] as const;
 
-  useEffect(() => {
-    const container = mountRef.current;
-    if (!container) return;
+interface SceneContentProps {
+  paused: boolean;
+  pointerRef: React.MutableRefObject<{ x: number; y: number }>;
+}
 
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        alpha: true,
-        powerPreference: "high-performance",
-      });
-    } catch {
-      onUnsupported?.();
-      return;
-    }
+const SceneContent: React.FC<SceneContentProps> = ({ paused, pointerRef }) => {
+  const { invalidate } = useThree();
+  const rootRef = useRef<THREE.Group>(null);
+  const capsuleRef = useRef<THREE.Group>(null);
+  const innerRingRef = useRef<THREE.Group>(null);
+  const outerRingRef = useRef<THREE.Group>(null);
+  const crossRef = useRef<THREE.Group>(null);
+  const elapsedRef = useRef(0);
+  const smoothPointer = useRef({ x: 0, y: 0 });
 
-    const width = container.clientWidth || 420;
-    const height = container.clientHeight || 340;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-    renderer.setSize(width, height);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+  // Build shared low-poly geometries & materials once and dispose on unmount.
+  const resources = useMemo(() => {
+    const capRadius = 0.46;
+    const bodyLen = 0.62;
 
-    renderer.domElement.style.width = "100%";
-    renderer.domElement.style.height = "100%";
-    renderer.domElement.style.display = "block";
-    renderer.domElement.setAttribute("aria-hidden", "true");
-    container.appendChild(renderer.domElement);
+    const topDomeGeo = new THREE.SphereGeometry(capRadius, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2);
+    const topCylGeo = new THREE.CylinderGeometry(capRadius, capRadius, bodyLen, 24, 1, false);
+    const bottomCylGeo = new THREE.CylinderGeometry(capRadius, capRadius, bodyLen, 24, 1, false);
+    const bottomDomeGeo = new THREE.SphereGeometry(capRadius, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2);
+    const collarGeo = new THREE.TorusGeometry(capRadius + 0.008, 0.022, 10, 48);
 
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
-    camera.position.set(0, 0.15, 6.2);
+    const pelletGeo = new THREE.SphereGeometry(1, 10, 8);
 
-    // Studio Healthcare Lighting
-    const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x0b1f3a, 1.25);
-    scene.add(hemiLight);
+    const innerRingGeo = new THREE.TorusGeometry(1.72, 0.02, 10, 72);
+    const outerRingGeo = new THREE.TorusGeometry(2.12, 0.012, 8, 72);
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
-    keyLight.position.set(4.5, 5.5, 5.5);
-    scene.add(keyLight);
+    const crossBarGeo = new THREE.CapsuleGeometry(0.085, 0.34, 8, 14);
+    const crossHaloGeo = new THREE.TorusGeometry(0.42, 0.016, 8, 40);
 
-    const rimBlue = new THREE.DirectionalLight(0x3b82f6, 1.8);
-    rimBlue.position.set(-5, 2.5, -2.5);
-    scene.add(rimBlue);
+    const pinHeadGeo = new THREE.SphereGeometry(0.085, 14, 10);
+    const pinConeGeo = new THREE.ConeGeometry(0.072, 0.17, 12);
+    const pinCoreGeo = new THREE.SphereGeometry(0.036, 10, 8);
 
-    const bounceTeal = new THREE.PointLight(0x14b8a6, 2.0, 12);
-    bounceTeal.position.set(1.5, -2.6, 2.6);
-    scene.add(bounceTeal);
-
-    // Root Parallax Group
-    const root = new THREE.Group();
-    scene.add(root);
-
-    // Centerpiece: Glass Shield Sphere + Architectural Cross
-    const coreGroup = new THREE.Group();
-    root.add(coreGroup);
-
-    const shellGeo = new THREE.SphereGeometry(1.12, 36, 36);
-    const shellMat = new THREE.MeshPhysicalMaterial({
-      color: 0xe0f2fe,
+    // Materials: clean frosted glass, satin medical teal/emerald, brushed slate metallic
+    const glassShellMat = new THREE.MeshPhysicalMaterial({
+      color: "#d8f8f5",
       transparent: true,
-      opacity: 0.22,
-      roughness: 0.1,
-      metalness: 0.05,
+      opacity: 0.48,
+      roughness: 0.14,
+      metalness: 0.02,
       clearcoat: 1,
-      clearcoatRoughness: 0.06,
-      ior: 1.45,
+      clearcoatRoughness: 0.08,
+      ior: 1.42,
+      depthWrite: false,
     });
-    const glassShell = new THREE.Mesh(shellGeo, shellMat);
-    coreGroup.add(glassShell);
 
-    const crossMat = new THREE.MeshPhysicalMaterial({
-      color: 0x14b8a6,
-      emissive: 0x0f766e,
-      emissiveIntensity: 0.25,
-      roughness: 0.22,
-      metalness: 0.25,
+    const tealCeramicMat = new THREE.MeshPhysicalMaterial({
+      color: "#0d9488",
+      roughness: 0.24,
+      metalness: 0.08,
       clearcoat: 0.9,
+      clearcoatRoughness: 0.12,
     });
-    const vertBarGeo = new THREE.CapsuleGeometry(0.2, 0.72, 12, 20);
-    const horizBarGeo = new THREE.CapsuleGeometry(0.2, 0.72, 12, 20);
-    const vertBar = new THREE.Mesh(vertBarGeo, crossMat);
-    const horizBar = new THREE.Mesh(horizBarGeo, crossMat);
-    horizBar.rotation.z = Math.PI / 2;
-    coreGroup.add(vertBar, horizBar);
 
-    // Precision Orbital Rings
-    const ringMatA = new THREE.MeshStandardMaterial({
-      color: 0x60a5fa,
-      roughness: 0.3,
-      metalness: 0.7,
+    const collarMat = new THREE.MeshStandardMaterial({
+      color: "#e2e8f0",
+      roughness: 0.24,
+      metalness: 0.72,
+    });
+
+    const innerRingMat = new THREE.MeshStandardMaterial({
+      color: "#5eead4",
+      roughness: 0.26,
+      metalness: 0.62,
       transparent: true,
-      opacity: 0.7,
+      opacity: 0.72,
     });
-    const ringA = new THREE.Mesh(new THREE.TorusGeometry(1.65, 0.024, 16, 96), ringMatA);
-    ringA.rotation.set(Math.PI / 2.6, 0.35, 0.2);
 
-    const ringMatB = new THREE.MeshStandardMaterial({
-      color: 0x2dd4bf,
-      roughness: 0.28,
+    const outerRingMat = new THREE.MeshStandardMaterial({
+      color: "#94a3b8",
+      roughness: 0.3,
       metalness: 0.65,
       transparent: true,
-      opacity: 0.6,
-    });
-    const ringB = new THREE.Mesh(new THREE.TorusGeometry(2.05, 0.018, 16, 96), ringMatB);
-    ringB.rotation.set(-Math.PI / 3.1, -0.42, -0.15);
-    root.add(ringA, ringB);
-
-    // Orbital Molecular Nodes
-    const nodeGeo = new THREE.SphereGeometry(0.08, 16, 16);
-    const nodeMat = new THREE.MeshStandardMaterial({
-      color: 0x5eead4,
-      emissive: 0x14b8a6,
-      emissiveIntensity: 0.6,
-      roughness: 0.2,
-    });
-    const node1 = new THREE.Mesh(nodeGeo, nodeMat);
-    node1.position.set(1.65, 0, 0);
-    ringA.add(node1);
-
-    const node2 = new THREE.Mesh(nodeGeo, nodeMat);
-    node2.position.set(-2.05, 0, 0);
-    ringB.add(node2);
-
-    // Subtle Floating Medical Capsules (4 tasteful objects)
-    const capsuleSpecs = [
-      { cap: 0xffffff, body: 0x2563eb, scale: 1.05, pos: [-1.85, 0.85, 0.45], rot: [0.4, 0.3, 0.65] },
-      { cap: 0xffffff, body: 0x0d9488, scale: 0.92, pos: [1.85, -0.55, 0.55], rot: [-0.3, 0.4, -0.7] },
-      { cap: 0xf1f5f9, body: 0x1d4ed8, scale: 0.78, pos: [1.55, 1.05, -0.45], rot: [0.5, -0.4, 0.8] },
-      { cap: 0xffffff, body: 0x14b8a6, scale: 0.84, pos: [-1.55, -0.95, -0.25], rot: [-0.45, 0.2, 0.5] },
-    ] as const;
-
-    const capsules = capsuleSpecs.map((spec) => {
-      const cap = createDualToneCapsule(spec.cap, spec.body, spec.scale);
-      cap.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
-      cap.rotation.set(spec.rot[0], spec.rot[1], spec.rot[2]);
-      root.add(cap);
-      return {
-        mesh: cap,
-        baseY: spec.pos[1],
-        baseRotZ: spec.rot[2],
-      };
+      opacity: 0.48,
     });
 
-    // Pointer parallax state (damped smoothly)
-    const pointer = { x: 0, y: 0, targetX: 0, targetY: 0 };
-    const handlePointerMove = (e: PointerEvent) => {
-      if (e.pointerType !== "mouse") return;
-      const rect = container.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      const ny = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-      pointer.targetX = Math.max(-1, Math.min(1, nx));
-      pointer.targetY = Math.max(-1, Math.min(1, ny));
+    const crossMat = new THREE.MeshPhysicalMaterial({
+      color: "#14b8a6",
+      emissive: "#0f766e",
+      emissiveIntensity: 0.2,
+      roughness: 0.22,
+      metalness: 0.18,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.12,
+    });
+
+    const crossHaloMat = new THREE.MeshStandardMaterial({
+      color: "#e2e8f0",
+      roughness: 0.25,
+      metalness: 0.55,
+      transparent: true,
+      opacity: 0.72,
+    });
+
+    const pelletMats = MICRO_PELLET_SPECS.map(
+      (p) =>
+        new THREE.MeshStandardMaterial({
+          color: p.color,
+          roughness: 0.28,
+          metalness: 0.06,
+        })
+    );
+
+    const pinMats = PIN_SPECS.map((spec) => ({
+      body: new THREE.MeshPhysicalMaterial({
+        color: spec.color,
+        emissive: spec.color,
+        emissiveIntensity: 0.18,
+        roughness: 0.2,
+        metalness: 0.12,
+        clearcoat: 0.85,
+      }),
+      core: new THREE.MeshStandardMaterial({
+        color: spec.coreColor,
+        roughness: 0.18,
+        metalness: 0.05,
+      }),
+    }));
+
+    return {
+      capRadius,
+      bodyLen,
+      geometries: {
+        topDomeGeo,
+        topCylGeo,
+        bottomCylGeo,
+        bottomDomeGeo,
+        collarGeo,
+        pelletGeo,
+        innerRingGeo,
+        outerRingGeo,
+        crossBarGeo,
+        crossHaloGeo,
+        pinHeadGeo,
+        pinConeGeo,
+        pinCoreGeo,
+      },
+      materials: {
+        glassShellMat,
+        tealCeramicMat,
+        collarMat,
+        innerRingMat,
+        outerRingMat,
+        crossMat,
+        crossHaloMat,
+        pelletMats,
+        pinMats,
+      },
     };
-    const handlePointerLeave = () => {
-      pointer.targetX = 0;
-      pointer.targetY = 0;
-    };
-    container.addEventListener("pointermove", handlePointerMove);
-    container.addEventListener("pointerleave", handlePointerLeave);
+  }, []);
 
-    // Visibility & offscreen pausing (efficient background processing)
-    let isInViewport = true;
-    let isTabVisible = !document.hidden;
-    let rafId = 0;
-    const clock = new THREE.Clock();
-    let elapsed = 0;
-
-    const renderFrame = () => {
-      renderer.render(scene, camera);
-    };
-
-    const tick = () => {
-      rafId = 0;
-      if (pausedRef.current || !isInViewport || !isTabVisible) {
-        return;
-      }
-
-      const delta = Math.min(clock.getDelta(), 0.05);
-      elapsed += delta;
-
-      pointer.x += (pointer.targetX - pointer.x) * 0.07;
-      pointer.y += (pointer.targetY - pointer.y) * 0.07;
-
-      root.rotation.y = pointer.x * 0.22;
-      root.rotation.x = pointer.y * 0.14;
-
-      coreGroup.rotation.y = elapsed * 0.35;
-      coreGroup.position.y = Math.sin(elapsed * 1.1) * 0.08;
-
-      ringA.rotation.z = 0.2 + elapsed * 0.24;
-      ringB.rotation.z = -0.15 - elapsed * 0.18;
-
-      capsules.forEach((item, idx) => {
-        const phase = idx * 1.4;
-        item.mesh.position.y = item.baseY + Math.sin(elapsed * 1.25 + phase) * 0.12;
-        item.mesh.rotation.y += delta * (0.45 + idx * 0.08);
-        item.mesh.rotation.z = item.baseRotZ + Math.cos(elapsed * 0.9 + phase) * 0.08;
+  // Ensure proper GPU resource disposal on unmount.
+  useEffect(() => {
+    return () => {
+      Object.values(resources.geometries).forEach((geo) => geo.dispose());
+      resources.materials.glassShellMat.dispose();
+      resources.materials.tealCeramicMat.dispose();
+      resources.materials.collarMat.dispose();
+      resources.materials.innerRingMat.dispose();
+      resources.materials.outerRingMat.dispose();
+      resources.materials.crossMat.dispose();
+      resources.materials.crossHaloMat.dispose();
+      resources.materials.pelletMats.forEach((m) => m.dispose());
+      resources.materials.pinMats.forEach(({ body, core }) => {
+        body.dispose();
+        core.dispose();
       });
-
-      renderFrame();
-      rafId = window.requestAnimationFrame(tick);
     };
+  }, [resources]);
 
-    const startOrStopLoop = () => {
-      if (!pausedRef.current && isInViewport && isTabVisible) {
-        if (!rafId) {
-          clock.getDelta();
-          rafId = window.requestAnimationFrame(tick);
-        }
-      } else if (rafId) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-    };
+  // Paint one crisp frame whenever paused or initially mounted.
+  useEffect(() => {
+    invalidate();
+  }, [paused, invalidate]);
 
-    // Initial crisp paint even when paused
-    renderFrame();
-    syncLoopRef.current = startOrStopLoop;
-    startOrStopLoop();
+  useFrame((_, rawDelta) => {
+    if (paused) return;
+    const delta = Math.min(rawDelta, 0.05);
+    elapsedRef.current += delta;
+    const t = elapsedRef.current;
 
+    smoothPointer.current.x = THREE.MathUtils.lerp(
+      smoothPointer.current.x,
+      pointerRef.current.x,
+      0.065
+    );
+    smoothPointer.current.y = THREE.MathUtils.lerp(
+      smoothPointer.current.y,
+      pointerRef.current.y,
+      0.065
+    );
+
+    if (rootRef.current) {
+      rootRef.current.rotation.y = smoothPointer.current.x * 0.24;
+      rootRef.current.rotation.x = smoothPointer.current.y * 0.14;
+    }
+
+    if (capsuleRef.current) {
+      capsuleRef.current.position.y = Math.sin(t * 1.15) * 0.09;
+      capsuleRef.current.rotation.y = 0.35 + t * 0.28;
+      capsuleRef.current.rotation.z = -0.58 + Math.cos(t * 0.85) * 0.04;
+    }
+
+    if (innerRingRef.current) {
+      innerRingRef.current.rotation.z = 0.2 + t * 0.16;
+    }
+
+    if (outerRingRef.current) {
+      outerRingRef.current.rotation.z = -0.18 - t * 0.11;
+    }
+
+    if (crossRef.current) {
+      crossRef.current.position.y = 0.72 + Math.sin(t * 1.4 + 1.1) * 0.07;
+      crossRef.current.rotation.y = -0.25 + Math.sin(t * 0.75) * 0.18;
+    }
+  });
+
+  const { geometries: g, materials: m, bodyLen } = resources;
+  const innerPins = PIN_SPECS.filter((p) => p.ring === "inner");
+  const outerPins = PIN_SPECS.filter((p) => p.ring === "outer");
+
+  const renderPin = (spec: OrbitalPinSpec, idx: number, matIdx: number) => {
+    const x = Math.cos(spec.angle) * spec.radius;
+    const y = Math.sin(spec.angle) * spec.radius;
+    return (
+      <group
+        key={`pin-${spec.ring}-${idx}`}
+        position={[x, y, 0]}
+        rotation={[0, 0, spec.angle - Math.PI / 2]}
+        scale={spec.scale}
+      >
+        <mesh geometry={g.pinHeadGeo} material={m.pinMats[matIdx].body} position={[0, 0.14, 0]} />
+        <mesh
+          geometry={g.pinConeGeo}
+          material={m.pinMats[matIdx].body}
+          position={[0, 0.03, 0]}
+          rotation={[Math.PI, 0, 0]}
+        />
+        <mesh geometry={g.pinCoreGeo} material={m.pinMats[matIdx].core} position={[0, 0.14, 0.068]} />
+      </group>
+    );
+  };
+
+  return (
+    <>
+      {/* Soft Studio Lighting aligned with top-left key light */}
+      <hemisphereLight args={["#e0f2fe", "#0b1f3a", 1.35]} />
+      <directionalLight position={[-4.5, 5.5, 5]} intensity={2.15} color="#ffffff" />
+      <directionalLight position={[4.5, 2.2, -3.5]} intensity={1.15} color="#5eead4" />
+      <pointLight position={[0.9, -2.4, 2.4]} intensity={1.5} distance={10} color="#2dd4bf" />
+
+      <group ref={rootRef}>
+        {/* Frosted Translucent Medical Capsule */}
+        <group ref={capsuleRef} rotation={[-0.1, 0.35, -0.58]}>
+          {/* Inner Clinical Micro-Pellets visible through frosted top shell */}
+          {MICRO_PELLET_SPECS.map((pellet, i) => (
+            <mesh
+              key={`pellet-${i}`}
+              geometry={g.pelletGeo}
+              material={m.pelletMats[i]}
+              position={[pellet.pos[0], pellet.pos[1], pellet.pos[2]]}
+              scale={pellet.r}
+            />
+          ))}
+
+          {/* Frosted Glass Upper Half */}
+          <mesh
+            geometry={g.topCylGeo}
+            material={m.glassShellMat}
+            position={[0, bodyLen * 0.5, 0]}
+            renderOrder={2}
+          />
+          <mesh
+            geometry={g.topDomeGeo}
+            material={m.glassShellMat}
+            position={[0, bodyLen, 0]}
+            renderOrder={2}
+          />
+
+          {/* Brushed Metallic Waist Collar */}
+          <mesh
+            geometry={g.collarGeo}
+            material={m.collarMat}
+            rotation={[Math.PI / 2, 0, 0]}
+          />
+
+          {/* Satin Medical Teal Lower Half */}
+          <mesh
+            geometry={g.bottomCylGeo}
+            material={m.tealCeramicMat}
+            position={[0, -bodyLen * 0.5, 0]}
+          />
+          <mesh
+            geometry={g.bottomDomeGeo}
+            material={m.tealCeramicMat}
+            position={[0, -bodyLen, 0]}
+            rotation={[Math.PI, 0, 0]}
+          />
+        </group>
+
+        {/* Minimalist Floating Pharmacy Cross Ring */}
+        <group ref={crossRef} position={[1.28, 0.72, 0.52]} rotation={[0.1, -0.25, 0.08]}>
+          <mesh geometry={g.crossHaloGeo} material={m.crossHaloMat} />
+          <mesh geometry={g.crossBarGeo} material={m.crossMat} />
+          <mesh geometry={g.crossBarGeo} material={m.crossMat} rotation={[0, 0, Math.PI / 2]} />
+        </group>
+
+        {/* Inner Orbital Ring + Location Pins */}
+        <group ref={innerRingRef} rotation={[Math.PI / 2.65, 0.36, 0.2]}>
+          <mesh geometry={g.innerRingGeo} material={m.innerRingMat} />
+          {innerPins.map((spec, idx) =>
+            renderPin(spec, idx, PIN_SPECS.indexOf(spec))
+          )}
+        </group>
+
+        {/* Outer Precision Track + Orbital Pin */}
+        <group ref={outerRingRef} rotation={[-Math.PI / 3.1, -0.42, -0.18]}>
+          <mesh geometry={g.outerRingGeo} material={m.outerRingMat} />
+          {outerPins.map((spec, idx) =>
+            renderPin(spec, idx, PIN_SPECS.indexOf(spec))
+          )}
+        </group>
+      </group>
+    </>
+  );
+};
+
+const Hero3DScene: React.FC<Hero3DSceneProps> = ({ paused, onUnsupported }) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const pointerRef = useRef({ x: 0, y: 0 });
+  const [inViewport, setInViewport] = useState(true);
+  const [tabVisible, setTabVisible] = useState(() =>
+    typeof document !== "undefined" ? !document.hidden : true
+  );
+  const [canvasEl, setCanvasEl] = useState<HTMLCanvasElement | null>(null);
+
+  // Pause rendering when scrolled off-screen to keep laptop fans quiet.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
-        isInViewport = entries.some((entry) => entry.isIntersecting);
-        startOrStopLoop();
+        setInViewport(entries.some((entry) => entry.isIntersecting));
       },
       { threshold: 0.05 }
     );
-    observer.observe(container);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
-    const handleVisibility = () => {
-      isTabVisible = !document.hidden;
-      startOrStopLoop();
+  useEffect(() => {
+    const onVisibility = () => setTabVisible(!document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  // Gracefully fall back if WebGL context is lost.
+  useEffect(() => {
+    if (!canvasEl) return;
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      onUnsupported?.();
     };
-    document.addEventListener("visibilitychange", handleVisibility);
+    canvasEl.addEventListener("webglcontextlost", handleContextLost, false);
+    return () => canvasEl.removeEventListener("webglcontextlost", handleContextLost, false);
+  }, [canvasEl, onUnsupported]);
 
-    const resizeObserver = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const w = Math.max(1, entry.contentRect.width);
-      const h = Math.max(1, entry.contentRect.height);
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-      renderFrame();
-    });
-    resizeObserver.observe(container);
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse") return;
+    const el = containerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    pointerRef.current.x = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1));
+    pointerRef.current.y = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height) * 2 - 1));
+  };
 
-    return () => {
-      syncLoopRef.current = null;
-      if (rafId) window.cancelAnimationFrame(rafId);
-      observer.disconnect();
-      resizeObserver.disconnect();
-      document.removeEventListener("visibilitychange", handleVisibility);
-      container.removeEventListener("pointermove", handlePointerMove);
-      container.removeEventListener("pointerleave", handlePointerLeave);
+  const handlePointerLeave = () => {
+    pointerRef.current.x = 0;
+    pointerRef.current.y = 0;
+  };
 
-      scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-          if (Array.isArray(obj.material)) {
-            obj.material.forEach((m) => m.dispose());
-          } else {
-            obj.material.dispose();
-          }
-        }
-      });
-      renderer.dispose();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
-      }
-    };
-  }, [onUnsupported]);
+  const shouldAnimate = !paused && inViewport && tabVisible;
 
-  return <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />;
+  return (
+    <div
+      ref={containerRef}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+      className="w-full h-full cursor-grab active:cursor-grabbing"
+      aria-hidden="true"
+    >
+      <Canvas
+        dpr={[1, 1.5]}
+        camera={{ position: [0, 0.1, 6.2], fov: 36, near: 0.1, far: 40 }}
+        frameloop={shouldAnimate ? "always" : "demand"}
+        gl={{
+          antialias: true,
+          alpha: true,
+          powerPreference: "low-power",
+          preserveDrawingBuffer: false,
+        }}
+        onCreated={({ gl }) => {
+          gl.toneMapping = THREE.ACESFilmicToneMapping;
+          gl.toneMappingExposure = 1.1;
+          setCanvasEl(gl.domElement);
+        }}
+        style={{ width: "100%", height: "100%", display: "block" }}
+      >
+        <SceneContent paused={!shouldAnimate} pointerRef={pointerRef} />
+      </Canvas>
+    </div>
+  );
 };
 
 export default Hero3DScene;

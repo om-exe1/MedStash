@@ -78,7 +78,7 @@ export const MedicineDetails: React.FC = () => {
   if (loadingMedicines && !medicine) {
     return (
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-        <CardSkeletonGrid count={2} columns="grid-cols-1" />
+        <CardSkeletonGrid count={2} columns="grid-cols-1" variant="store" showColdStartHint />
       </main>
     );
   }
@@ -141,50 +141,50 @@ export const MedicineDetails: React.FC = () => {
         </span>
       </nav>
 
-      {/* Main Clinical Header Card */}
-      <section className="med-section-panel space-y-6">
+      {/* Main Clinical Glass Header Card */}
+      <section className="surface-glass rounded-3xl p-6 sm:p-8 space-y-6">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
           <div className="flex items-start gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-navy-900 text-teal-300 flex items-center justify-center shrink-0 shadow-sm">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-navy-900 to-brand-900 text-brand-300 border border-white/15 specular-top-edge flex items-center justify-center shrink-0 shadow-contact-sm">
               <Pill size={26} aria-hidden="true" />
             </div>
 
             <div className="space-y-2.5">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-semibold text-navy-900 bg-surface-canvas px-2.5 py-0.5 rounded-full border border-slate-200">
+                <span className="text-xs font-semibold text-navy-900 bg-surface-base px-2.5 py-0.5 rounded-full border border-slate-200/80">
                   {medicine.category}
                 </span>
-                <span className="text-xs font-semibold text-clinical-700 bg-clinical-50 px-2.5 py-0.5 rounded-full border border-clinical-100">
+                <span className="text-xs font-semibold text-brand-700 bg-brand-50 px-2.5 py-0.5 rounded-full border border-brand-200/80">
                   {medicine.form}
                 </span>
                 <RxBadge prescriptionRequired={medicine.prescriptionRequired} />
               </div>
 
-              <h1 className="text-2xl sm:text-3xl font-extrabold text-navy-900">
+              <h1 className="text-2xl sm:text-3xl font-extrabold text-navy-900 tracking-tight">
                 {medicine.name}
               </h1>
 
-              <p className="text-xs sm:text-sm text-slate-600">
+              <p className="text-xs sm:text-sm text-ink-secondary">
                 Active Salt: <strong className="text-navy-900">{medicine.generic}</strong> · Strength:{" "}
                 <strong className="text-navy-900">{medicine.strength}</strong>
               </p>
 
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-2xl">
+              <p className="text-xs sm:text-sm text-ink-secondary leading-relaxed max-w-2xl">
                 {medicine.description}
               </p>
             </div>
           </div>
 
           {/* Right Pricing & Action Rail */}
-          <div className="flex md:flex-col items-center md:items-end justify-between border-t md:border-t-0 md:border-l border-slate-100 pt-4 md:pt-0 md:pl-6 gap-4 shrink-0">
+          <div className="flex md:flex-col items-center md:items-end justify-between border-t md:border-t-0 md:border-l border-slate-200/70 pt-4 md:pt-0 md:pl-6 gap-4 shrink-0">
             <div className="text-left md:text-right">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted block">
                 Counter Price From
               </span>
               <span className="text-2xl sm:text-3xl font-extrabold text-navy-900 tabular-nums">
                 ₹{lowestPrice}
               </span>
-              <span className="text-[11px] text-slate-500 block mt-0.5">
+              <span className="text-[11px] text-ink-muted block mt-0.5">
                 across {sortedPharmacies.length} listed stores
               </span>
             </div>
@@ -194,19 +194,19 @@ export const MedicineDetails: React.FC = () => {
                 type="button"
                 aria-pressed={saved}
                 onClick={() => toggleSaveMedicine(medicine.id)}
-                className={`btn-outline btn-sm ${
-                  saved ? "text-rose-700 border-rose-200 bg-rose-50 hover:bg-rose-100" : ""
+                className={`btn-outline btn-sm min-h-[38px] ${
+                  saved ? "text-alert-coral-ink border-alert-coral-border bg-alert-coral-bg hover:bg-rose-100" : ""
                 }`}
               >
                 <Heart
                   size={14}
                   aria-hidden="true"
-                  className={saved ? "text-rose-600 fill-rose-600" : ""}
+                  className={saved ? "text-alert-coral fill-alert-coral" : ""}
                 />
                 <span>{saved ? "Saved" : "Save"}</span>
               </button>
 
-              <Link to="/map" className="btn-secondary btn-sm">
+              <Link to="/map" className="btn-secondary btn-sm min-h-[38px]">
                 <MapPin size={14} aria-hidden="true" />
                 <span>View on Map</span>
               </Link>
@@ -215,27 +215,27 @@ export const MedicineDetails: React.FC = () => {
         </div>
 
         {/* Generic Alternative Recommendation Banner */}
-        <div className="bg-emerald-50/75 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="bg-emeraldTrust-50/85 border border-emeraldTrust-100 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0 mt-0.5">
+            <div className="w-9 h-9 rounded-xl bg-white border border-emeraldTrust-100 text-emeraldTrust-700 shadow-contact-sm flex items-center justify-center shrink-0 mt-0.5">
               <TrendingDown size={18} aria-hidden="true" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-xs font-extrabold text-emerald-950 uppercase tracking-wider">
+                <h2 className="text-xs font-extrabold text-brand-900 uppercase tracking-wider">
                   Generic Molecule Alternative
                 </h2>
-                <span className="text-[11px] bg-emerald-200/80 text-emerald-950 font-bold px-2.5 py-0.5 rounded-full tabular-nums">
+                <span className="text-[11px] bg-emeraldTrust-100 text-brand-900 font-bold px-2.5 py-0.5 rounded-full tabular-nums">
                   Save ~{estimatedSavingsPercent}%
                 </span>
               </div>
-              <p className="text-xs text-slate-700 mt-1 leading-relaxed">
+              <p className="text-xs text-ink-secondary mt-1 leading-relaxed">
                 Bio-equivalent generic <strong>{medicine.generic}</strong> ({medicine.strength}) is typically available at government Jan Aushadhi outlets for approximately{" "}
                 <strong className="text-navy-900 tabular-nums">₹{genericPriceEstimate}</strong>.
               </p>
             </div>
           </div>
-          <span className="text-[11px] text-emerald-900 font-bold bg-white border border-emerald-200 px-3 py-1.5 rounded-xl whitespace-nowrap self-start sm:self-center">
+          <span className="text-[11px] text-emeraldTrust-700 font-bold bg-white border border-emeraldTrust-100 px-3 py-1.5 rounded-xl whitespace-nowrap self-start sm:self-center shadow-contact-sm">
             Ask pharmacist for generic salt
           </span>
         </div>
@@ -262,8 +262,8 @@ export const MedicineDetails: React.FC = () => {
               <select
                 id="details-sort"
                 value={sortOption}
-                onChange={(e) => setSortOption(e.target.value as any)}
-                className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-navy-900 font-semibold focus:outline-none focus:border-clinical-600"
+                onChange={(e) => setSortOption(e.target.value as "price" | "distance" | "rating")}
+                className="px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs text-navy-900 font-semibold focus:outline-none focus:border-brand-600 focus:ring-2 focus:ring-brand-100"
               >
                 <option value="price">Lowest Counter Price</option>
                 <option value="distance">Nearest Distance</option>
@@ -279,7 +279,7 @@ export const MedicineDetails: React.FC = () => {
               onRetry={() => refreshData()}
             />
           ) : loadingPharmacies && sortedPharmacies.length === 0 ? (
-            <CardSkeletonGrid count={3} columns="grid-cols-1" />
+            <CardSkeletonGrid count={3} columns="grid-cols-1" variant="store" showColdStartHint />
           ) : sortedPharmacies.length === 0 ? (
             <EmptyState
               icon={<MapPin size={24} aria-hidden="true" />}
@@ -343,10 +343,10 @@ export const MedicineDetails: React.FC = () => {
         </section>
 
         {/* Right: Clinical Reference Sidebar */}
-        <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-20">
-          <div className="med-card space-y-4 text-xs">
+        <aside className="lg:col-span-4 space-y-4 lg:sticky lg:top-24">
+          <div className="surface-elevated rounded-2xl p-5 sm:p-6 space-y-4 text-xs">
             <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
-              <span className="w-8 h-8 rounded-lg bg-clinical-50 text-clinical-700 border border-clinical-100 flex items-center justify-center">
+              <span className="w-8 h-8 rounded-lg bg-brand-50 text-brand-700 border border-brand-200/80 flex items-center justify-center">
                 <Info size={16} aria-hidden="true" />
               </span>
               <h2 className="font-extrabold text-sm text-navy-900">Clinical Reference</h2>
