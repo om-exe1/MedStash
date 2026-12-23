@@ -3,12 +3,15 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
+from pydantic import BaseModel
+import httpx
 from ..config import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     COOKIE_NAME,
     COOKIE_SAMESITE,
     COOKIE_SECURE,
     ENABLE_DEMO_LOGIN,
+    GOOGLE_CLIENT_ID,
     IS_PRODUCTION,
 )
 from ..database import get_db
@@ -21,6 +24,7 @@ from ..schemas import (
     UserRegisterRequest,
 )
 from ..security import (
+    StructuredHTTPException,
     create_access_token,
     extract_token,
     get_current_user,
@@ -200,3 +204,114 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
         secure=COOKIE_SECURE,
     )
     return {"message": "Signed out"}
+
+
+@router.post("/logout-all")
+def logout_all(
+    request: Request,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Increment token_version to invalidate all active sessions across devices."""
+    current_user.token_version = int(getattr(current_user, "token_version", 0) or 0) + 1
+    db.commit()
+    token = extract_token(request)
+    if token:
+        revoke_token_string(token, db)
+    response.delete_cookie(
+        key=COOKIE_NAME,
+        path="/",
+        samesite=COOKIE_SAMESITE,
+        secure=COOKIE_SECURE,
+    )
+    return {"message": "Signed out from all devices"}
+
+
+class GoogleOAuthRequest(BaseModel):
+    idToken: str
+
+
+@router.post("/google", response_model=AuthResponseSchema)
+async def google_oauth_login(
+    payload: GoogleOAuthRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """Optional Google OAuth ID-token sign-in (returns 501 cleanly when GOOGLE_CLIENT_ID is unset)."""
+    if not GOOGLE_CLIENT_ID:
+        raise StructuredHTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail="Google OAuth is not configured on this server.",
+            error_code="OAUTH_DISABLED",
+        )
+
+    id_token = (payload.idToken or "").strip()
+    if not id_token:
+        raise StructuredHTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Google ID token is required.",
+            error_code="OAUTH_INVALID_TOKEN",
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            verify_resp = await client.get(
+                "https://oauth2.googleapis.com/tokeninfo",
+                params={"id_token": id_token},
+            )
+    except Exception as exc:
+        raise StructuredHTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not verify Google token right now.",
+            error_code="OAUTH_UPSTREAM_ERROR",
+        ) from exc
+
+    if verify_resp.status_code != 200:
+        raise StructuredHTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid Google ID token.",
+            error_code="OAUTH_INVALID_TOKEN",
+        )
+
+    claims = verify_resp.json()
+    if claims.get("aud") != GOOGLE_CLIENT_ID or str(claims.get("email_verified")).lower() != "true":
+        raise StructuredHTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google token audience mismatch or unverified email.",
+            error_code="OAUTH_INVALID_TOKEN",
+        )
+
+    email = str(claims.get("email") or "").strip().lower()
+    if not email:
+        raise StructuredHTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google token missing email claim.",
+            error_code="OAUTH_INVALID_TOKEN",
+        )
+
+    user = db.query(User).filter(User.email == email).first()
+    if not user:
+        import secrets
+
+        user = User(
+            id=f"usr-{uuid.uuid4().hex[:12]}",
+            role="patient",
+            name=(claims.get("name") or email.split("@")[0]).strip()[:100],
+            email=email,
+            password_hash=hash_password(secrets.token_urlsafe(32)),
+            is_active=True,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+    elif not user.is_active:
+        raise StructuredHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is inactive.",
+            error_code="ACCOUNT_INACTIVE",
+        )
+
+    token = create_access_token(user)
+    _set_auth_cookie(response, token)
+    return AuthResponseSchema(expiresIn=ACCESS_TOKEN_EXPIRE_MINUTES * 60, user=_to_user_profile(user))

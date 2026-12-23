@@ -141,6 +141,7 @@ class User(Base):
     pharmacy_id = Column(String, ForeignKey("pharmacies.id", ondelete="SET NULL"), nullable=True)
     pharmacy_name = Column(String, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
+    token_version = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=True)
 
 
@@ -208,3 +209,24 @@ class InventoryAuditLog(Base):
     new_price = Column(Float, nullable=True)
     note = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+
+
+class NotificationOutbox(Base):
+    __tablename__ = "notification_outbox"
+
+    id = Column(String, primary_key=True, index=True)
+    channel = Column(String, nullable=False, index=True)  # "email" | "sms"
+    recipient = Column(String, nullable=False, index=True)
+    subject = Column(String, nullable=True)
+    body = Column(Text, nullable=False)
+    template = Column(String, nullable=True)
+    payload_json = Column(JSON, default=dict)
+    status = Column(String, default="pending_retry", nullable=False, index=True)  # pending_retry, sent, failed, disabled
+    provider = Column(String, nullable=True)
+    attempts = Column(Integer, default=0, nullable=False)
+    max_attempts = Column(Integer, default=5, nullable=False)
+    last_error = Column(String, nullable=True)
+    next_retry_at = Column(DateTime(timezone=True), nullable=True, index=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    sent_at = Column(DateTime(timezone=True), nullable=True)

@@ -138,6 +138,26 @@ FOURSQUARE_API_KEY: Optional[str] = _env_optional("FOURSQUARE_API_KEY")
 GOOGLE_PLACES_API_KEY: Optional[str] = _env_optional("GOOGLE_PLACES_API_KEY")
 OPENFDA_API_KEY: Optional[str] = _env_optional("OPENFDA_API_KEY")
 
+# Optional OAuth & Multi-Provider Notification Keys
+GOOGLE_CLIENT_ID: Optional[str] = _env_optional("GOOGLE_CLIENT_ID")
+RESEND_API_KEY: Optional[str] = _env_optional("RESEND_API_KEY")
+BREVO_API_KEY: Optional[str] = _env_optional("BREVO_API_KEY")
+SENDGRID_API_KEY: Optional[str] = _env_optional("SENDGRID_API_KEY")
+SMTP_HOST: Optional[str] = _env_optional("SMTP_HOST")
+SMTP_PORT: int = _env_int("SMTP_PORT", 587, min_value=1, max_value=65535)
+SMTP_USER: Optional[str] = _env_optional("SMTP_USER")
+SMTP_PASSWORD: Optional[str] = _env_optional("SMTP_PASSWORD")
+SMTP_USE_TLS: bool = _env_bool("SMTP_USE_TLS", True)
+NOTIFICATION_FROM_EMAIL: str = (
+    os.getenv("NOTIFICATION_FROM_EMAIL", "no-reply@medstash.local").strip() or "no-reply@medstash.local"
+)
+MSG91_AUTH_KEY: Optional[str] = _env_optional("MSG91_AUTH_KEY")
+MSG91_TEMPLATE_ID: Optional[str] = _env_optional("MSG91_TEMPLATE_ID")
+TWILIO_ACCOUNT_SID: Optional[str] = _env_optional("TWILIO_ACCOUNT_SID")
+TWILIO_AUTH_TOKEN: Optional[str] = _env_optional("TWILIO_AUTH_TOKEN")
+TWILIO_FROM_NUMBER: Optional[str] = _env_optional("TWILIO_FROM_NUMBER")
+FAST2SMS_API_KEY: Optional[str] = _env_optional("FAST2SMS_API_KEY")
+
 # Optional Cache & Observability Config
 REDIS_URL: Optional[str] = _env_optional("REDIS_URL")
 LOG_LEVEL: str = (os.getenv("LOG_LEVEL", "INFO").strip().upper()) or "INFO"
@@ -180,5 +200,13 @@ def get_config_summary() -> Dict[str, object]:
             "foursquare": bool(FOURSQUARE_API_KEY),
             "googlePlaces": bool(GOOGLE_PLACES_API_KEY),
             "openfda": bool(OPENFDA_API_KEY),
+            "googleOAuth": bool(GOOGLE_CLIENT_ID),
+            "resend": bool(RESEND_API_KEY),
+            "brevo": bool(BREVO_API_KEY),
+            "sendgrid": bool(SENDGRID_API_KEY),
+            "smtp": bool(SMTP_HOST and SMTP_USER and SMTP_PASSWORD),
+            "msg91": bool(MSG91_AUTH_KEY),
+            "twilio": bool(TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER),
+            "fast2sms": bool(FAST2SMS_API_KEY),
         },
     }

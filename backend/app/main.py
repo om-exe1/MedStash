@@ -17,6 +17,7 @@ from .config import (
 from .database import Base, SessionLocal, engine, ensure_schema_updates
 from .middleware import SecurityAndTelemetryMiddleware
 from .routers import alerts, analytics, auth, medicines, notifications, pharmacies, reservations
+from .security import StructuredHTTPException
 from .seed import seed_database
 from .services.cache import cache
 from .services.envelope import send_error
@@ -61,6 +62,21 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["X-Request-Id", "X-Data-Source", "X-Provider", "X-Cache", "X-Fallback-Used"],
 )
+
+
+@app.exception_handler(StructuredHTTPException)
+async def structured_http_exception_handler(request: Request, exc: StructuredHTTPException) -> JSONResponse:
+    resp = send_error(
+        exc.error_code,
+        str(exc.detail),
+        status_code=exc.status_code,
+    )
+    for k, v in (exc.headers or {}).items():
+        resp.headers[k] = v
+    req_id = getattr(request.state, "request_id", None)
+    if req_id:
+        resp.headers["X-Request-Id"] = req_id
+    return resp
 
 
 @app.exception_handler(Exception)
