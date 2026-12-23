@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional
 from fastapi import FastAPI, Header, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
 
 from .config import (
@@ -45,6 +46,10 @@ def initialize_database() -> None:
         db = SessionLocal()
         try:
             seed_database(db, include_demo=SEED_DEMO_DATA)
+        except IntegrityError:
+            # Another serverless cold-start worker seeded concurrently; safe to continue.
+            db.rollback()
+            logger.info("Concurrent cold-start seed detected; skipping duplicate seed.")
         finally:
             db.close()
         logger.info("MedStash backend initialized: %s", get_config_summary())
