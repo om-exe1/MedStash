@@ -238,12 +238,17 @@ export const LoginPage: React.FC = () => {
     try {
       if (mode === "login") {
         const user = await loginWithCredentials(email.trim(), password);
-        const target =
-          redirectPath && redirectPath.startsWith("/")
-            ? redirectPath
-            : user.role === "pharmacy_owner"
-            ? "/pharmacy-dashboard"
-            : "/dashboard";
+        const isSafeRedirect =
+          Boolean(redirectPath) &&
+          redirectPath!.startsWith("/") &&
+          !redirectPath!.startsWith("/login") &&
+          !(user.role === "patient" && redirectPath!.startsWith("/pharmacy-dashboard")) &&
+          !(user.role === "pharmacy_owner" && redirectPath!.startsWith("/dashboard"));
+        const target = isSafeRedirect
+          ? redirectPath!
+          : user.role === "pharmacy_owner"
+          ? "/pharmacy-dashboard"
+          : "/dashboard";
         navigate(target, { replace: true });
       } else {
         if (

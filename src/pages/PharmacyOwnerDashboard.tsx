@@ -386,7 +386,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
 
   const storeInventoryList = useMemo(() => {
     if (!pharmacy) return [];
-    return Object.entries(pharmacy.inventory)
+    return Object.entries(pharmacy.inventory || {})
       .map(([medId, stock]) => ({
         medicineId: medId,
         medicine: medicines.find((m) => m.id === medId),
@@ -404,46 +404,6 @@ export const PharmacyOwnerDashboard: React.FC = () => {
       });
   }, [pharmacy, medicines, searchQuery, statusFilter]);
 
-  if (pharmaciesError && !pharmacy) {
-    return (
-      <main className="max-w-3xl mx-auto px-4 py-12">
-        <ErrorState
-          title="Unable to Load Assigned Store"
-          message={pharmaciesError}
-          onRetry={() => refreshData()}
-        />
-      </main>
-    );
-  }
-
-  if (!pharmacy) {
-    return (
-      <main className="max-w-3xl mx-auto px-4 py-14">
-        <EmptyState
-          icon={<Store size={26} aria-hidden="true" />}
-          title="Pharmacy Store Record Unavailable"
-          description={
-            loadingPharmacies
-              ? "Synchronizing your assigned pharmacy store from the backend..."
-              : "Your owner account is not linked to an active pharmacy record."
-          }
-        />
-      </main>
-    );
-  }
-
-  const storeReservations = reservations.filter((r) => r.pharmacyId === pharmacy.id);
-  const pendingReservations = storeReservations.filter(
-    (r) => r.status === "Confirmed" || r.status === "Ready for pickup"
-  );
-  const completedReservations = storeReservations.filter((r) => r.status === "Picked Up");
-
-  const totalItemsCount = Object.keys(pharmacy.inventory).length;
-  const lowStockCount = Object.values(pharmacy.inventory).filter(
-    (s) => s.status === "Low stock" || (s.quantity !== null && s.quantity <= 5)
-  ).length;
-  const pendingValue = pendingReservations.reduce((sum, r) => sum + r.totalPrice, 0);
-
   const stopCameraScanner = () => {
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
@@ -452,6 +412,7 @@ export const PharmacyOwnerDashboard: React.FC = () => {
     setScannerOpen(false);
   };
 
+  // Must stay ABOVE all early returns (Rules of Hooks — fixes blank screen crash #310).
   useEffect(() => {
     return () => {
       if (streamRef.current) {
@@ -488,12 +449,53 @@ export const PharmacyOwnerDashboard: React.FC = () => {
       });
   };
 
+  // Must stay ABOVE all early returns (Rules of Hooks — fixes blank screen crash #310).
   useEffect(() => {
     if (activeTab !== "audit" || !pharmacy) return;
     const controller = new AbortController();
     fetchAuditLogs(controller.signal);
     return () => controller.abort();
   }, [activeTab, pharmacy?.id, auditMedicineFilter, auditSourceFilter]);
+
+  if (pharmaciesError && !pharmacy) {
+    return (
+      <main className="max-w-3xl mx-auto px-4 py-12">
+        <ErrorState
+          title="Unable to Load Assigned Store"
+          message={pharmaciesError}
+          onRetry={() => refreshData()}
+        />
+      </main>
+    );
+  }
+
+  if (!pharmacy) {
+    return (
+      <main className="max-w-3xl mx-auto px-4 py-14">
+        <EmptyState
+          icon={<Store size={26} aria-hidden="true" />}
+          title="Pharmacy Store Record Unavailable"
+          description={
+            loadingPharmacies
+              ? "Synchronizing your assigned pharmacy store from the backend..."
+              : "Your owner account is not linked to an active pharmacy record."
+          }
+        />
+      </main>
+    );
+  }
+
+  const storeReservations = reservations.filter((r) => r.pharmacyId === pharmacy.id);
+  const pendingReservations = storeReservations.filter(
+    (r) => r.status === "Confirmed" || r.status === "Ready for pickup"
+  );
+  const completedReservations = storeReservations.filter((r) => r.status === "Picked Up");
+
+  const totalItemsCount = Object.keys(pharmacy.inventory || {}).length;
+  const lowStockCount = Object.values(pharmacy.inventory || {}).filter(
+    (s) => s.status === "Low stock" || (s.quantity !== null && s.quantity <= 5)
+  ).length;
+  const pendingValue = pendingReservations.reduce((sum, r) => sum + (Number(r.totalPrice) || 0), 0);
 
   const runQrVerify = async (rawValue: string, completePickup = false) => {
     const clean = rawValue.trim();

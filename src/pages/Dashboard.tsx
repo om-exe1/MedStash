@@ -241,7 +241,7 @@ const HistoryTimelineItem: React.FC<{
               <ReservationStatusBadge status={reservation.status} />
             </div>
             <span className="text-xs text-ink-secondary block truncate">
-              {reservation.pharmacyName} · {reservation.timeSlot || reservation.createdAt.slice(0, 10)}
+              {reservation.pharmacyName} · {reservation.timeSlot || (reservation.createdAt || "").slice(0, 10)}
             </span>
           </div>
 
@@ -402,7 +402,7 @@ export const Dashboard: React.FC = () => {
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-3 bg-white/90 border border-slate-200/90 rounded-2xl px-4 py-2 text-xs shadow-contact-sm">
             <div className="w-9 h-9 rounded-xl bg-[#0F766E] text-white font-extrabold flex items-center justify-center text-xs shrink-0">
-              {currentUser.name.slice(0, 2).toUpperCase()}
+              {(currentUser.name || "PT").slice(0, 2).toUpperCase()}
             </div>
             <div className="min-w-0">
               <strong className="block text-navy-900 font-bold truncate">{currentUser.name}</strong>

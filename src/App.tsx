@@ -6,6 +6,7 @@ import { Navbar } from "./components/Navbar";
 import { ReservationModal } from "./components/ReservationModal";
 import { ToastContainer } from "./components/ToastContainer";
 import { PageTransition } from "./components/ui/PageTransition";
+import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { Home } from "./pages/Home";
 import { SearchPage } from "./pages/SearchPage";
 import { MedicineDetails } from "./pages/MedicineDetails";
@@ -243,7 +244,9 @@ export default function App() {
           <Navbar />
           <ConnectionBanner />
           <div id="main-content" className="flex-1">
-            <AnimatedRoutes />
+            <ErrorBoundary>
+              <AnimatedRoutes />
+            </ErrorBoundary>
           </div>
           <Footer />
           <ReservationModal />
