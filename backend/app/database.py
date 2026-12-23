@@ -93,6 +93,16 @@ def ensure_schema_updates() -> None:
                 conn.execute(text("ALTER TABLE reservations ADD COLUMN verified_at DATETIME"))
             if "verified_by_user_id" not in res_cols:
                 conn.execute(text("ALTER TABLE reservations ADD COLUMN verified_by_user_id TEXT"))
+            if "medicine_generic" not in res_cols:
+                conn.execute(text("ALTER TABLE reservations ADD COLUMN medicine_generic TEXT DEFAULT ''"))
+            if "qr_signature" not in res_cols:
+                conn.execute(text("ALTER TABLE reservations ADD COLUMN qr_signature TEXT"))
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_reservations_status_expires "
+                    "ON reservations (status, expires_at_dt)"
+                )
+            )
 
         notif_cols = existing_columns("notifications")
         if notif_cols:

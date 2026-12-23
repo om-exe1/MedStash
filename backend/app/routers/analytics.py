@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..models import Pharmacy, PharmacyStock, Reservation, User
 from ..security import require_pharmacy_owner
+from ..services.holds import reconcile_expired_holds
 
 router = APIRouter(prefix="/api/analytics", tags=["Analytics"])
 
@@ -16,6 +17,7 @@ def get_analytics_summary(
 ):
     """Single-pass KPI aggregation scoped strictly to the authenticated owner's pharmacy."""
     pharmacy_id = current_user.pharmacy_id
+    reconcile_expired_holds(db, pharmacy_id=pharmacy_id)
     pharmacy = db.query(Pharmacy.low_stock_threshold).filter(Pharmacy.id == pharmacy_id).first()
     threshold = int(pharmacy.low_stock_threshold) if (pharmacy and pharmacy.low_stock_threshold) else 5
 

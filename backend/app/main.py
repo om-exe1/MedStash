@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 import threading
@@ -10,17 +11,19 @@ from .config import (
     CORS_ORIGIN_REGEX,
     DATABASE_URL,
     ENABLE_DEMO_LOGIN,
+    HOLD_SWEEPER_ENABLED,
     IS_VERCEL,
     SEED_DEMO_DATA,
     get_config_summary,
 )
 from .database import Base, SessionLocal, engine, ensure_schema_updates
 from .middleware import SecurityAndTelemetryMiddleware
-from .routers import alerts, analytics, auth, geo, medicines, notifications, pharmacies, reservations
+from .routers import alerts, analytics, auth, geo, holds, medicines, notifications, pharmacies, reservations
 from .security import StructuredHTTPException
 from .seed import seed_database
 from .services.cache import cache
 from .services.envelope import send_error
+from .services.holds import sweeper_loop
 
 logger = logging.getLogger("medstash.api")
 _init_lock = threading.Lock()
@@ -42,7 +45,20 @@ def initialize_database() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     initialize_database()
-    yield
+    stop_event = asyncio.Event()
+    sweeper_task = None
+    if HOLD_SWEEPER_ENABLED:
+        sweeper_task = asyncio.create_task(sweeper_loop(stop_event))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        if sweeper_task is not None:
+            sweeper_task.cancel()
+            try:
+                await sweeper_task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(
@@ -101,6 +117,9 @@ app.include_router(analytics.router)
 app.include_router(alerts.router)
 app.include_router(geo.geo_router)
 app.include_router(geo.map_router)
+app.include_router(holds.holds_router)
+app.include_router(holds.pharmacy_holds_router)
+app.include_router(holds.internal_router)
 
 
 @app.get("/", tags=["Health"])

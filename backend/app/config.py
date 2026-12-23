@@ -187,6 +187,15 @@ S3_ACCESS_KEY_ID: Optional[str] = _env_optional("S3_ACCESS_KEY_ID")
 S3_SECRET_ACCESS_KEY: Optional[str] = _env_optional("S3_SECRET_ACCESS_KEY")
 S3_PUBLIC_BASE_URL: Optional[str] = _env_optional("S3_PUBLIC_BASE_URL")
 
+# Phase 6: Counter Hold Pass, Signed QR, Expiry Sweeper & Internal Cron
+HOLD_DURATION_MINUTES: int = _env_int("HOLD_DURATION_MINUTES", 30, min_value=1, max_value=1440)
+HOLD_MAX_ACTIVE_PER_PATIENT: int = _env_int("HOLD_MAX_ACTIVE_PER_PATIENT", 5, min_value=1, max_value=50)
+_raw_hold_secret = _env_optional("HOLD_SIGNING_SECRET")
+HOLD_SIGNING_SECRET: str = _raw_hold_secret or f"{SECRET_KEY}:medstash-hold-qr-signing"
+CRON_SECRET: Optional[str] = _env_optional("CRON_SECRET")
+HOLD_SWEEPER_ENABLED: bool = (not IS_VERCEL) and _env_bool("HOLD_SWEEPER_ENABLED", True)
+HOLD_SWEEPER_INTERVAL_SECONDS: int = _env_int("HOLD_SWEEPER_INTERVAL_SECONDS", 60, min_value=10, max_value=3600)
+
 # Optional Cache & Observability Config
 REDIS_URL: Optional[str] = _env_optional("REDIS_URL")
 LOG_LEVEL: str = (os.getenv("LOG_LEVEL", "INFO").strip().upper()) or "INFO"
@@ -245,5 +254,7 @@ def get_config_summary() -> Dict[str, object]:
             "fast2sms": bool(FAST2SMS_API_KEY),
             "cloudinary": bool(CLOUDINARY_CLOUD_NAME and CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET),
             "s3Storage": bool(S3_ENDPOINT_URL and S3_BUCKET and S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY),
+            "holdCronSecret": bool(CRON_SECRET),
+            "holdSweeperEnabled": HOLD_SWEEPER_ENABLED,
         },
     }

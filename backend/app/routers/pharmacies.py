@@ -41,6 +41,7 @@ from ..services.geospatial import (
     to_geojson_point,
 )
 from ..services.pharmacy_helpers import lookup_barcode_with_fallback, upload_image_with_fallback
+from ..services.holds import reconcile_expired_holds
 
 router = APIRouter(prefix="/api/pharmacies", tags=["Pharmacies"])
 
@@ -1019,6 +1020,8 @@ def get_pharmacy_by_id(
                     break
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pharmacy not found")
+    reconcile_expired_holds(db, pharmacy_id=p.id)
+    db.expire(p)
     return _build_pharmacy_schema(p, lat, lng)
 
 
