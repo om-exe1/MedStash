@@ -93,8 +93,8 @@ for _vercel_host_var in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PROD
         if _origin not in CORS_ORIGINS:
             CORS_ORIGINS.append(_origin)
 
-# Allow Vercel preview deployments safely via anchored regex (configurable via env)
-_default_origin_regex = r"^https://[a-zA-Z0-9-]+(\.vercel\.app)$"
+# Allow Vercel & Render preview/production deployments safely via anchored regex
+_default_origin_regex = r"^https://[a-zA-Z0-9-]+(\.(vercel\.app|onrender\.com))$"
 _raw_origin_regex = _env_optional("CORS_ORIGIN_REGEX")
 if _raw_origin_regex:
     try:

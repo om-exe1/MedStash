@@ -19,8 +19,11 @@ import {
 } from "../types/domain";
 
 const normalizeBase = (raw: string): string => {
-  const cleaned = raw.trim().replace(/\/$/, "");
+  let cleaned = raw.trim().replace(/\/$/, "");
   if (!cleaned) return "";
+  if (!cleaned.startsWith("/") && !/^https?:\/\//i.test(cleaned)) {
+    cleaned = `https://${cleaned}`;
+  }
   return cleaned.endsWith("/api") ? cleaned : `${cleaned}/api`;
 };
 
