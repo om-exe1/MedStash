@@ -137,6 +137,8 @@ MAPBOX_ACCESS_TOKEN: Optional[str] = _env_optional("MAPBOX_ACCESS_TOKEN")
 FOURSQUARE_API_KEY: Optional[str] = _env_optional("FOURSQUARE_API_KEY")
 GOOGLE_PLACES_API_KEY: Optional[str] = _env_optional("GOOGLE_PLACES_API_KEY")
 OPENFDA_API_KEY: Optional[str] = _env_optional("OPENFDA_API_KEY")
+GEMINI_API_KEY: Optional[str] = _env_optional("GEMINI_API_KEY")
+OPENAI_API_KEY: Optional[str] = _env_optional("OPENAI_API_KEY")
 
 # Optional OAuth & Multi-Provider Notification Keys
 GOOGLE_CLIENT_ID: Optional[str] = _env_optional("GOOGLE_CLIENT_ID")
@@ -200,6 +202,8 @@ def get_config_summary() -> Dict[str, object]:
             "foursquare": bool(FOURSQUARE_API_KEY),
             "googlePlaces": bool(GOOGLE_PLACES_API_KEY),
             "openfda": bool(OPENFDA_API_KEY),
+            "gemini": bool(GEMINI_API_KEY),
+            "openai": bool(OPENAI_API_KEY),
             "googleOAuth": bool(GOOGLE_CLIENT_ID),
             "resend": bool(RESEND_API_KEY),
             "brevo": bool(BREVO_API_KEY),

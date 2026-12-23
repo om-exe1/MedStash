@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     String,
@@ -28,8 +29,9 @@ class Medicine(Base):
     name = Column(String, nullable=False, index=True)
     generic = Column(String, nullable=False, index=True)
     form = Column(String, nullable=False)
-    strength = Column(String, nullable=False)
+    strength = Column(String, nullable=False, index=True)
     category = Column(String, nullable=False, index=True)
+    barcode = Column(String, nullable=True, index=True)
     prescription_required = Column(Boolean, default=False)
     base_price = Column(Float, nullable=False)
     description = Column(Text, nullable=False)
@@ -75,6 +77,7 @@ class PharmacyStock(Base):
         UniqueConstraint("pharmacy_id", "medicine_id", name="uq_pharmacy_medicine"),
         CheckConstraint("quantity IS NULL OR quantity >= 0", name="ck_stock_quantity_non_negative"),
         CheckConstraint("price IS NULL OR price > 0", name="ck_stock_price_positive"),
+        Index("ix_pharmacy_stock_med_status_price", "medicine_id", "status", "price"),
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)

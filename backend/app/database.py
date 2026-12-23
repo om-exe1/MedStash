@@ -55,6 +55,13 @@ def ensure_schema_updates() -> None:
             if "token_version" not in user_cols:
                 conn.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0"))
 
+        med_cols = existing_columns("medicines")
+        if med_cols:
+            if "barcode" not in med_cols:
+                conn.execute(text("ALTER TABLE medicines ADD COLUMN barcode TEXT"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_medicines_barcode ON medicines (barcode)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_medicines_strength ON medicines (strength)"))
+
         res_cols = existing_columns("reservations")
         if res_cols:
             if "user_id" not in res_cols:
@@ -158,3 +165,9 @@ def ensure_schema_updates() -> None:
                 )
             if "is_demo" not in stock_cols:
                 conn.execute(text("ALTER TABLE pharmacy_stock ADD COLUMN is_demo BOOLEAN NOT NULL DEFAULT 0"))
+            conn.execute(
+                text(
+                    "CREATE INDEX IF NOT EXISTS ix_pharmacy_stock_med_status_price "
+                    "ON pharmacy_stock (medicine_id, status, price)"
+                )
+            )

@@ -1,0 +1,144 @@
+{
+  "entries": [
+    {
+      "canonicalName": "Paracetamol",
+      "genericSalt": "Paracetamol",
+      "strength": "650 mg",
+      "category": "Pain relief",
+      "aliases": ["dolo 650", "dolo", "crocin 650", "crocin", "calpol 650", "calpol", "acetaminophen", "pacimol", "sumo l", "pyrigesic"]
+    },
+    {
+      "canonicalName": "Azithromycin",
+      "genericSalt": "Azithromycin",
+      "strength": "500 mg",
+      "category": "Antibiotic",
+      "aliases": ["azithral 500", "azithral", "azee 500", "azee", "zithromax", "azimax 500", "azicip 500"]
+    },
+    {
+      "canonicalName": "Cetirizine Hydrochloride",
+      "genericSalt": "Cetirizine Hydrochloride",
+      "strength": "10 mg",
+      "category": "Allergy",
+      "aliases": ["cetirizine 10", "cetirizine", "cetzine", "okacet", "alerid", "zyrtec", "incid l"]
+    },
+    {
+      "canonicalName": "Fexofenadine Hydrochloride",
+      "genericSalt": "Fexofenadine Hydrochloride",
+      "strength": "120 mg",
+      "category": "Allergy",
+      "aliases": ["allegra 120", "allegra", "fexova", "altiva 120", "histafree"]
+    },
+    {
+      "canonicalName": "Pantoprazole",
+      "genericSalt": "Pantoprazole Gastro-resistant",
+      "strength": "40 mg",
+      "category": "Digestive",
+      "aliases": ["pan 40", "pantocid 40", "pantocid", "pantodac", "pantop 40", "pan d", "pantoprazole"]
+    },
+    {
+      "canonicalName": "Amoxicillin + Clavulanic Acid",
+      "genericSalt": "Amoxicillin and Potassium Clavulanate",
+      "strength": "625 mg",
+      "category": "Antibiotic",
+      "aliases": ["augmentin 625 duo", "augmentin 625", "augmentin", "moxikind cv 625", "amoxyclav 625", "clavam 625", "moxcv"]
+    },
+    {
+      "canonicalName": "Ibuprofen + Paracetamol",
+      "genericSalt": "Ibuprofen & Paracetamol",
+      "strength": "400 mg / 325 mg",
+      "category": "Cold & flu",
+      "aliases": ["combiflam", "ibugesic plus", "flexon", "brufen plus", "imol"]
+    },
+    {
+      "canonicalName": "Diclofenac Topical",
+      "genericSalt": "Diclofenac Diethylamine, Methyl Salicylate & Menthol",
+      "strength": "30 g",
+      "category": "Pain relief",
+      "aliases": ["volini gel", "volini", "moov", "omnigel", "diclofenac gel", "relispray"]
+    },
+    {
+      "canonicalName": "Metformin Hydrochloride",
+      "genericSalt": "Metformin Hydrochloride",
+      "strength": "500 mg",
+      "category": "Diabetes",
+      "aliases": ["glycomet 500", "glycomet", "glucophage", "cetapin", "metformin"]
+    },
+    {
+      "canonicalName": "Telmisartan",
+      "genericSalt": "Telmisartan",
+      "strength": "40 mg",
+      "category": "Cardiac",
+      "aliases": ["telma 40", "telma", "telvas 40", "micardis", "sartel 40"]
+    },
+    {
+      "canonicalName": "Amlodipine Besylate",
+      "genericSalt": "Amlodipine Besylate",
+      "strength": "5 mg",
+      "category": "Cardiac",
+      "aliases": ["amlong 5", "amlong", "amlokind 5", "stamlo 5", "norvasc", "amlodipine"]
+    },
+    {
+      "canonicalName": "Atorvastatin",
+      "genericSalt": "Atorvastatin Calcium",
+      "strength": "10 mg",
+      "category": "Cardiac",
+      "aliases": ["atorva 10", "atorva", "lipitor", "tonact 10", "storvas 10", "atorvastatin"]
+    },
+    {
+      "canonicalName": "Aspirin",
+      "genericSalt": "Acetylsalicylic Acid",
+      "strength": "75 mg",
+      "category": "Cardiac",
+      "aliases": ["ecosprin 75", "ecosprin", "disprin", "aspirin"]
+    },
+    {
+      "canonicalName": "Calcium + Vitamin D3",
+      "genericSalt": "Calcium Carbonate & Vitamin D3",
+      "strength": "500 mg / 250 IU",
+      "category": "Nutritional",
+      "aliases": ["shelcal 500", "shelcal", "calcimax", "gemcal", "cipcal 500"]
+    },
+    {
+      "canonicalName": "Omeprazole",
+      "genericSalt": "Omeprazole",
+      "strength": "20 mg",
+      "category": "Digestive",
+      "aliases": ["omez 20", "omez", "ocid 20", "prilosec", "omeprazole"]
+    },
+    {
+      "canonicalName": "Levocetirizine",
+      "genericSalt": "Levocetirizine Dihydrochloride",
+      "strength": "5 mg",
+      "category": "Allergy",
+      "aliases": ["levocet", "xyzal", "teczine", "montair lc", "levocetirizine"]
+    },
+    {
+      "canonicalName": "Montelukast + Levocetirizine",
+      "genericSalt": "Montelukast Sodium & Levocetirizine",
+      "strength": "10 mg / 5 mg",
+      "category": "Respiratory",
+      "aliases": ["montair lc", "montek lc", "telekast l", "montelukast"]
+    },
+    {
+      "canonicalName": "Salbutamol",
+      "genericSalt": "Salbutamol Sulphate",
+      "strength": "100 mcg",
+      "category": "Respiratory",
+      "aliases": ["asthalin inhaler", "asthalin", "ventolin", "albuterol", "salbutamol"]
+    },
+    {
+      "canonicalName": "Amoxicillin",
+      "genericSalt": "Amoxicillin Trihydrate",
+      "strength": "500 mg",
+      "category": "Antibiotic",
+      "aliases": ["mox 500", "novamox 500", "amoxil", "amoxicillin"]
+    },
+    {
+      "canonicalName": "ORS Oral Rehydration",
+      "genericSalt": "Oral Rehydration Salts (WHO Formula)",
+      "strength": "21.8 g",
+      "category": "Digestive",
+      "aliases": ["electral", "ors", "enerzal", "relyte"]
+    }
+  ]
+}
