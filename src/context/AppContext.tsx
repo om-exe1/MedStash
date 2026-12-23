@@ -38,6 +38,7 @@ interface AppContextType {
   backendConnected: boolean;
   demoMode: boolean;
   demoLoginEnabled: boolean;
+  storageBackend: string | null;
   apiError: string | null;
   refreshData: () => Promise<void>;
   addMedicine: (data: Partial<Medicine>) => Promise<Medicine>;
@@ -171,6 +172,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const pharmaciesAbortRef = React.useRef<AbortController | null>(null);
   const authDataAbortRef = React.useRef<AbortController | null>(null);
   const [demoLoginEnabled, setDemoLoginEnabled] = useState<boolean>(false);
+  const [storageBackend, setStorageBackend] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
 
   const [savedMedicinesList, setSavedMedicinesList] = useState<SavedMedicineRecord[]>([]);
@@ -441,6 +443,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setBackendConnected(true);
       setDemoMode(Boolean(healthRes.value.demoMode));
       setDemoLoginEnabled(Boolean(healthRes.value.demoLoginEnabled));
+      setStorageBackend(healthRes.value.storageBackend || null);
       setApiError(null);
 
       if (medsRes.status === "fulfilled") {
@@ -471,6 +474,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     bootstrap();
 
     const handleSessionExpired = () => {
+      // Deduplicate parallel 401 responses so only ONE toast fires per session invalidation.
+      if (!currentUserRef.current) return;
       currentUserRef.current = null;
       setCurrentUser(null);
       setReservations([]);
@@ -479,7 +484,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setSavedMedicinesList([]);
       setReservationsError(null);
       setLoadingReservations(false);
-      addToast("Session Expired", "Your session expired or was signed out. Please sign in again.", "error");
+      addToast(
+        "Session Expired",
+        "Your session expired or could not be verified across serverless instances. Please sign in again.",
+        "error"
+      );
     };
     window.addEventListener("medstash-session-expired", handleSessionExpired);
 
@@ -582,6 +591,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     currentUserRef.current = auth.user;
     setCurrentUser(auth.user);
     await loadAuthenticatedData(auth.user);
+    if (!currentUserRef.current || currentUserRef.current.id !== auth.user.id) {
+      throw new ApiError(
+        "Your session could not be verified right after sign-in. On Vercel without a persistent PostgreSQL DATABASE_URL, try the 1-click Demo sign-in below.",
+        401,
+        "UNAUTHORIZED"
+      );
+    }
     addToast(
       auth.user.role === "pharmacy_owner" ? "Chemist Portal Active" : "Signed In",
       `Welcome back, ${auth.user.name}.`,
@@ -595,6 +611,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     currentUserRef.current = auth.user;
     setCurrentUser(auth.user);
     await loadAuthenticatedData(auth.user);
+    if (!currentUserRef.current || currentUserRef.current.id !== auth.user.id) {
+      throw new ApiError(
+        "Demo session could not be verified. Please refresh and try again.",
+        401,
+        "UNAUTHORIZED"
+      );
+    }
     addToast(
       "Demo Session Active",
       `Signed in with academic demo ${role === "pharmacy_owner" ? "pharmacy owner" : "patient"} account.`,
@@ -622,6 +645,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await fetchPharmaciesAuthoritative(userLocationRef.current);
     }
     await loadAuthenticatedData(auth.user);
+    if (!currentUserRef.current || currentUserRef.current.id !== auth.user.id) {
+      throw new ApiError(
+        "Account created, but this deployment uses temporary serverless storage (SQLite /tmp) so new accounts don't persist across requests. Use the 1-click Demo sign-in below, or connect a PostgreSQL DATABASE_URL.",
+        401,
+        "UNAUTHORIZED"
+      );
+    }
     addToast("Account Created", `Signed in as ${auth.user.name}.`, "success");
     return auth.user;
   };
@@ -984,6 +1014,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         backendConnected,
         demoMode,
         demoLoginEnabled,
+        storageBackend,
         apiError,
         refreshData,
         addMedicine,

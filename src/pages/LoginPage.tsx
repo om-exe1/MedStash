@@ -90,8 +90,14 @@ export const LoginPage: React.FC = () => {
   const initialRole = searchParams.get("role") === "pharmacy_owner" ? "pharmacy_owner" : "patient";
   const redirectPath = searchParams.get("redirect");
 
-  const { loginWithCredentials, loginAsDemo, registerAccount, demoLoginEnabled, userLocation } =
-    useApp();
+  const {
+    loginWithCredentials,
+    loginAsDemo,
+    registerAccount,
+    demoLoginEnabled,
+    storageBackend,
+    userLocation,
+  } = useApp();
 
   const [mode, setMode] = useState<"login" | "register">("login");
   const [role, setRole] = useState<"patient" | "pharmacy_owner">(initialRole);
@@ -535,6 +541,18 @@ export const LoginPage: React.FC = () => {
                   >
                     {mode === "register" && (
                       <>
+                        {storageBackend === "ephemeral_tmp_sqlite" && (
+                          <div
+                            role="note"
+                            className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs leading-relaxed"
+                          >
+                            <strong className="font-bold">Temporary demo storage active:</strong>{" "}
+                            This serverless deployment resets between instances, so newly registered
+                            accounts may lose their session immediately. For reliable testing right
+                            now, use the <strong className="font-bold">1-click Demo sign-in</strong>{" "}
+                            below (or attach a PostgreSQL <code>DATABASE_URL</code>).
+                          </div>
+                        )}
                         {/* Morphing Role Switcher (Patient / Pharmacy Owner) */}
                         <div className="space-y-1.5">
                           <span className="med-label">Account Role</span>

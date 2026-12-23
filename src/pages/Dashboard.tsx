@@ -359,7 +359,19 @@ export const Dashboard: React.FC = () => {
   }, [alertPreferences]);
 
   if (!currentUser) {
-    return null;
+    return (
+      <main id="main-content" className="max-w-lg mx-auto px-4 py-16 text-center">
+        <div className="med-card p-8 space-y-4">
+          <h1 className="text-xl font-extrabold text-[#0F172A]">Sign in required</h1>
+          <p className="text-sm text-[#475569]">
+            Your session expired or was signed out. Please sign in again to view your dashboard.
+          </p>
+          <Link to="/login?redirect=/dashboard" className="btn-primary inline-flex justify-center">
+            Go to Sign In
+          </Link>
+        </div>
+      </main>
+    );
   }
 
   // Strictly real dashboard records (no fabricated data)

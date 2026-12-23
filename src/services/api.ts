@@ -370,6 +370,7 @@ export const api = {
     version: string;
     demoMode?: boolean;
     demoLoginEnabled?: boolean;
+    storageBackend?: string;
   }> {
     return apiRequest<{
       status: string;
@@ -377,6 +378,7 @@ export const api = {
       version: string;
       demoMode?: boolean;
       demoLoginEnabled?: boolean;
+      storageBackend?: string;
     }>("/health", options);
   },
 
