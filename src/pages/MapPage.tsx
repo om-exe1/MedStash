@@ -104,6 +104,25 @@ export const MapPage: React.FC = () => {
   const [activeMedicineId, setActiveMedicineId] = useState<string>(medicines[0]?.id || "");
   const [is3DView, setIs3DView] = useState<boolean>(() => !prefersReducedMotion);
   const [tilesFailed, setTilesFailed] = useState<boolean>(false);
+  const [mapProviderLabel, setMapProviderLabel] = useState<string>("OSM Tiles");
+
+  // Query backend /api/map/config safely (falls back to public OSM tiles if Mapbox unavailable)
+  useEffect(() => {
+    let active = true;
+    api
+      .getMapConfig()
+      .then((cfg) => {
+        if (!active) return;
+        setMapProviderLabel(cfg.mapboxConfigured ? "Mapbox 3D Ready" : "OSM Fallback Tiles");
+      })
+      .catch(() => {
+        if (!active) return;
+        setMapProviderLabel("OSM Fallback Tiles");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     reducedMotionRef.current = Boolean(prefersReducedMotion);
@@ -457,15 +476,25 @@ export const MapPage: React.FC = () => {
 
   const selectedStock =
     selectedPharmacy && activeMedicine ? selectedPharmacy.inventory?.[activeMedicine.id] : undefined;
+  const selectedIsOsmUnverified = Boolean(
+    selectedPharmacy &&
+      (selectedPharmacy.holdsEnabled === false ||
+        selectedPharmacy.source === "osm_unverified" ||
+        selectedPharmacy.dataSource === "openstreetmap")
+  );
   const canReserveSelected = Boolean(
     activeMedicine &&
       selectedPharmacy &&
+      !selectedIsOsmUnverified &&
       selectedStock &&
       selectedStock.status !== "Out of stock" &&
       selectedStock.status !== "Unknown" &&
       selectedStock.quantity !== null &&
       selectedStock.quantity > 0 &&
       selectedStock.price !== null
+  );
+  const hasDistantDemoStores = filteredPharmacies.some(
+    (p) => (p.isDemo || p.source === "demo_seed") && (p.distanceKm ?? p.distance ?? 0) > 50
   );
 
   return (
@@ -914,7 +943,9 @@ export const MapPage: React.FC = () => {
                 >
                   <ShoppingBag size={15} aria-hidden="true" />
                   <span>
-                    {canReserveSelected
+                    {selectedIsOsmUnverified
+                      ? "OSM Unverified — Holds Disabled"
+                      : canReserveSelected
                       ? `Reserve ${activeMedicine?.name}`
                       : `${activeMedicine?.name || "Medicine"} Unavailable`}
                   </span>
@@ -985,9 +1016,19 @@ export const MapPage: React.FC = () => {
 
           {/* Synchronized Store Directory List (hover highlights pin; click flies map + opens overlay) */}
           <div className="surface-elevated rounded-2xl p-4 space-y-3">
-            <h3 className="text-xs font-extrabold text-navy-900 uppercase tracking-wider">
-              Nearby Directory ({filteredPharmacies.length})
-            </h3>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h3 className="text-xs font-extrabold text-navy-900 uppercase tracking-wider">
+                Nearby Directory ({filteredPharmacies.length})
+              </h3>
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                {mapProviderLabel}
+              </span>
+            </div>
+            {hasDistantDemoStores && (
+              <div className="text-[11px] font-medium text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                Sample Preview Stores (not near your GPS) — shown only because no live partner stores matched inside this radius.
+              </div>
+            )}
             <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
               {filteredPharmacies.map((p) => {
                 const isSelected = selectedPharmacy?.id === p.id;

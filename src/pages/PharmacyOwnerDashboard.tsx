@@ -26,7 +26,7 @@ import {
   Minus,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { api, isAbortError } from "../services/api";
+import { API_CONFIG, api, isAbortError } from "../services/api";
 import { InventoryAuditLogEntry, QrVerificationResult, Reservation } from "../types/domain";
 import {
   Badge,
@@ -257,7 +257,80 @@ export const PharmacyOwnerDashboard: React.FC = () => {
   const [busyReservationId, setBusyReservationId] = useState<string | null>(null);
   const [recentlyDispensedId, setRecentlyDispensedId] = useState<string | null>(null);
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [queueSyncMode, setQueueSyncMode] = useState<"idle" | "sse" | "polling">("idle");
+  const holdsEtagRef = useRef<string | null>(null);
   const addBtnRef = useRef<HTMLButtonElement>(null);
+
+  // Realtime SSE queue subscription with automatic ETag polling fallback on the Patient Pickups tab.
+  useEffect(() => {
+    if (activeTab !== "patients" || !pharmacy?.id) {
+      setQueueSyncMode("idle");
+      return;
+    }
+
+    let cancelled = false;
+    let es: EventSource | null = null;
+    let pollTimer: number | null = null;
+
+    const startPolling = () => {
+      if (cancelled || pollTimer !== null) return;
+      setQueueSyncMode("polling");
+      const tick = async () => {
+        if (cancelled) return;
+        try {
+          const res = await api.pollPharmacyHolds("PENDING", holdsEtagRef.current);
+          if (cancelled) return;
+          if (res.etag) holdsEtagRef.current = res.etag;
+          if (!res.notModified) {
+            await refreshData();
+          }
+        } catch {
+          // Silent transient polling retry
+        }
+      };
+      void tick();
+      pollTimer = window.setInterval(tick, 12000);
+    };
+
+    const connectSse = async () => {
+      if (typeof window === "undefined" || typeof EventSource === "undefined") {
+        startPolling();
+        return;
+      }
+      try {
+        const { ticket } = await api.issueHoldsStreamTicket();
+        if (cancelled) return;
+        es = new EventSource(
+          `${API_CONFIG.baseUrl}/pharmacy/holds/stream?ticket=${encodeURIComponent(ticket)}`
+        );
+        es.addEventListener("connected", () => {
+          if (!cancelled) setQueueSyncMode("sse");
+        });
+        const onHoldEvent = () => {
+          if (!cancelled) void refreshData();
+        };
+        es.addEventListener("hold_created", onHoldEvent);
+        es.addEventListener("hold_handed_over", onHoldEvent);
+        es.addEventListener("hold_cancelled", onHoldEvent);
+        es.addEventListener("hold_expired", onHoldEvent);
+        es.onerror = () => {
+          es?.close();
+          es = null;
+          startPolling();
+        };
+      } catch {
+        startPolling();
+      }
+    };
+
+    void connectSse();
+
+    return () => {
+      cancelled = true;
+      if (es) es.close();
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+    };
+  }, [activeTab, pharmacy?.id]);
   const drawerCloseBtnRef = useRef<HTMLButtonElement>(null);
   const recentlyDispensedTimerRef = useRef<number | null>(null);
   const prefersReducedMotion = useReducedMotion();
@@ -1220,9 +1293,28 @@ export const PharmacyOwnerDashboard: React.FC = () => {
           </div>
 
           <div className="space-y-3">
-            <h2 className="text-base font-extrabold text-navy-900">
-              Active Holds at {pharmacy.name} ({pendingReservations.length})
-            </h2>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h2 className="text-base font-extrabold text-navy-900">
+                Active Holds at {pharmacy.name} ({pendingReservations.length})
+              </h2>
+              {queueSyncMode !== "idle" && (
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                    queueSyncMode === "sse"
+                      ? "bg-emeraldTrust-50 text-emeraldTrust-700 border-emeraldTrust-100"
+                      : "bg-slate-100 text-slate-700 border-slate-300"
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      queueSyncMode === "sse" ? "bg-emeraldTrust-600" : "bg-slate-500"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  {queueSyncMode === "sse" ? "Live Queue (SSE)" : "Polling Sync (ETag)"}
+                </span>
+              )}
+            </div>
 
             {pendingReservations.length === 0 ? (
               <EmptyState

@@ -41,8 +41,64 @@ export const Navbar: React.FC = () => {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isScrolled, setIsScrolled] = useState(false);
+  const [apiMeta, setApiMeta] = useState<{ source: string; provider: string; cached: boolean } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const prefersReducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    const onApiMeta = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ source: string; provider: string; cached: boolean }>).detail;
+      if (detail?.source) setApiMeta(detail);
+    };
+    window.addEventListener("medstash-api-meta", onApiMeta);
+    return () => window.removeEventListener("medstash-api-meta", onApiMeta);
+  }, []);
+
+  const unifiedBadge = useMemo(() => {
+    if (!backendConnected) {
+      return {
+        label: "Offline",
+        mobileLabel: "API Offline",
+        title: "Backend API unreachable",
+        className: "bg-alert-coral-bg text-alert-coral-ink border-alert-coral-border",
+        kind: "offline" as const,
+      };
+    }
+    if (apiMeta?.source === "cache") {
+      return {
+        label: "Cached",
+        mobileLabel: "Cached Read-Only",
+        title: `Serving cached data (${apiMeta.provider})`,
+        className: "bg-slate-100 text-slate-700 border-slate-300",
+        kind: "cache" as const,
+      };
+    }
+    if (apiMeta?.source === "fallback_api") {
+      return {
+        label: "Backup API",
+        mobileLabel: "Backup Provider Active",
+        title: `Using backup provider (${apiMeta.provider})`,
+        className: "bg-[#E6F4F1] text-[#115E59] border-[#99F6E4]",
+        kind: "fallback" as const,
+      };
+    }
+    if (apiMeta?.source === "demo_seed" || demoMode) {
+      return {
+        label: "Demo Seed",
+        mobileLabel: "Demo Seed Data",
+        title: "Sample seeded demo pharmacies enabled",
+        className: "bg-alert-amber-bg text-alert-amber-ink border-alert-amber-border",
+        kind: "demo" as const,
+      };
+    }
+    return {
+      label: "Live API",
+      mobileLabel: "Live API Connected",
+      title: "FastAPI backend connected",
+      className: "bg-emeraldTrust-50 text-emeraldTrust-700 border-emeraldTrust-100",
+      kind: "live" as const,
+    };
+  }, [backendConnected, demoMode, apiMeta]);
 
   const location = useLocation();
   const navigate = useNavigate();
@@ -221,33 +277,21 @@ export const Navbar: React.FC = () => {
               </span>
             </button>
 
-            {/* Status & Demo Mode Indicators */}
-            <div className="hidden xl:flex items-center gap-1.5">
-              {backendConnected ? (
-                <span
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emeraldTrust-50 text-emeraldTrust-700 border border-emeraldTrust-100"
-                  title="FastAPI backend connected"
-                >
-                  <Activity size={11} className="text-emeraldTrust-600" aria-hidden="true" />
-                  Live API
-                </span>
-              ) : (
-                <span
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-alert-coral-bg text-alert-coral-ink border border-alert-coral-border"
-                  title="Backend API unreachable"
-                >
+            {/* Single Unified Honest Data Source Indicator */}
+            <div className="hidden xl:flex items-center">
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${unifiedBadge.className}`}
+                title={unifiedBadge.title}
+              >
+                {unifiedBadge.kind === "demo" ? (
+                  <FlaskConical size={11} aria-hidden="true" />
+                ) : unifiedBadge.kind === "offline" ? (
                   <span className="w-1.5 h-1.5 rounded-full bg-alert-coral" aria-hidden="true" />
-                  Offline
-                </span>
-              )}
-              {backendConnected && demoMode && (
-                <span
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-alert-amber-bg text-alert-amber-ink border border-alert-amber-border"
-                  title="Seeded demo data enabled"
-                >
-                  <FlaskConical size={11} aria-hidden="true" /> Demo
-                </span>
-              )}
+                ) : (
+                  <Activity size={11} aria-hidden="true" />
+                )}
+                {unifiedBadge.label}
+              </span>
             </div>
 
             {currentUser ? (
@@ -426,20 +470,16 @@ export const Navbar: React.FC = () => {
 
                 <div className="flex items-center gap-2 flex-wrap px-0.5">
                   <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                      backendConnected
-                        ? "bg-emeraldTrust-50 text-emeraldTrust-700 border-emeraldTrust-100"
-                        : "bg-alert-coral-bg text-alert-coral-ink border-alert-coral-border"
-                    }`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${unifiedBadge.className}`}
+                    title={unifiedBadge.title}
                   >
-                    <Activity size={11} aria-hidden="true" />
-                    {backendConnected ? "Live API Connected" : "API Offline"}
+                    {unifiedBadge.kind === "demo" ? (
+                      <FlaskConical size={11} aria-hidden="true" />
+                    ) : (
+                      <Activity size={11} aria-hidden="true" />
+                    )}
+                    {unifiedBadge.mobileLabel}
                   </span>
-                  {backendConnected && demoMode && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-alert-amber-bg text-alert-amber-ink border border-alert-amber-border">
-                      <FlaskConical size={11} aria-hidden="true" /> Demo Data Active
-                    </span>
-                  )}
                 </div>
               </div>
 

@@ -2,6 +2,28 @@ export type VerificationStatus = "verified" | "pending" | "unverified" | "demo";
 export type InventoryVerificationStatus = "verified" | "owner_reported" | "unverified" | "demo";
 export type StockStatus = "Available" | "Low stock" | "Out of stock" | "Unknown";
 export type FreshnessTier = "fresh" | "recent" | "aging" | "stale" | "demo" | "unknown";
+export type DataSourceKind = "live" | "fallback_api" | "cache" | "demo_seed";
+
+export interface ResponseMeta {
+  source: DataSourceKind;
+  provider: string;
+  fallbackUsed: boolean;
+  attemptedProviders?: Array<{ name: string; status: string; latencyMs?: number; error?: string }>;
+  cached: boolean;
+  latencyMs: number;
+  timestamp: string;
+}
+
+export interface MapConfigResponse {
+  provider: "mapbox" | "osm_leaflet";
+  mapboxConfigured: boolean;
+  mapboxPublicToken: string | null;
+  mapboxStyleUrl: string | null;
+  fallbackTileUrl: string;
+  fallbackAttribution: string;
+  externalRoutingEnabled: boolean;
+  defaultCenter: { lat: number; lng: number };
+}
 
 export interface Medicine {
   id: string;
@@ -85,6 +107,7 @@ export interface Pharmacy {
   address: string;
   area: string;
   distance: number | null;
+  distanceKm?: number | null;
   distanceText: string | null;
   rating: number | null;
   reviewsCount: number | null;
@@ -92,12 +115,16 @@ export interface Pharmacy {
   verified: boolean;
   verificationStatus: VerificationStatus;
   inventoryVerified: boolean;
+  stockVerified?: boolean;
+  holdsEnabled?: boolean;
   openStatus: string | null;
   phone: string | null;
   coordinates: { x: number; y: number };
   lat?: number | null;
   lng?: number | null;
+  geo?: { type: "Point"; coordinates: [number, number] } | null;
   dataSource: string;
+  source?: string | null;
   isDemo: boolean;
   lastUpdatedAt?: string | null;
   inventory: Record<string, PharmacyStock>;

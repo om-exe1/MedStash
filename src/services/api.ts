@@ -3,7 +3,9 @@ import {
   AnalyticsSummary,
   AuthResponse,
   ComparisonSort,
+  DataSourceKind,
   InventoryAuditLogEntry,
+  MapConfigResponse,
   Medicine,
   NotificationItem,
   Pharmacy,
@@ -16,14 +18,72 @@ import {
   UserProfile,
 } from "../types/domain";
 
-const rawApiUrl = (import.meta.env.VITE_API_URL || "").trim().replace(/\/$/, "");
-const API_BASE = rawApiUrl ? `${rawApiUrl}/api` : "/api";
+const normalizeBase = (raw: string): string => {
+  const cleaned = raw.trim().replace(/\/$/, "");
+  if (!cleaned) return "";
+  return cleaned.endsWith("/api") ? cleaned : `${cleaned}/api`;
+};
+
+const rawPrimaryUrl = (import.meta.env.VITE_API_BASE_URL || import.meta.env.VITE_API_URL || "").trim();
+const rawFallbackUrl = (import.meta.env.VITE_API_FALLBACK_URL || "").trim();
+const API_BASE = rawPrimaryUrl ? normalizeBase(rawPrimaryUrl) : "/api";
+const API_FALLBACK_BASE = rawFallbackUrl ? normalizeBase(rawFallbackUrl) : null;
+const API_BASES: string[] = API_FALLBACK_BASE && API_FALLBACK_BASE !== API_BASE ? [API_BASE, API_FALLBACK_BASE] : [API_BASE];
+const READ_CACHE_PREFIX = "medstash_ro_cache_v1:";
 
 export const API_CONFIG = {
   baseUrl: API_BASE,
+  fallbackUrl: API_FALLBACK_BASE,
+  baseUrls: API_BASES,
   timeoutMs: 15000,
-  isConfiguredExternal: Boolean(rawApiUrl),
+  isConfiguredExternal: Boolean(rawPrimaryUrl),
 } as const;
+
+export function generateIdempotencyKey(prefix: string = "ms"): string {
+  try {
+    if (typeof globalThis.crypto?.randomUUID === "function") {
+      return `${prefix}-${globalThis.crypto.randomUUID()}`;
+    }
+  } catch {
+    // Fallback below
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function readOfflineCache<T>(key: string): T | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(`${READ_CACHE_PREFIX}${key}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt: number; data: T };
+    // Expire read-only offline fallback entries after 24 hours
+    if (!parsed || Date.now() - parsed.savedAt > 86400000) return null;
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+function writeOfflineCache(key: string, data: unknown): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      `${READ_CACHE_PREFIX}${key}`,
+      JSON.stringify({ savedAt: Date.now(), data })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function emitApiMeta(source: DataSourceKind, provider: string, cached: boolean): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent("medstash-api-meta", {
+      detail: { source, provider, cached, timestamp: new Date().toISOString() },
+    })
+  );
+}
 
 export type ApiErrorCode =
   | "NETWORK_ERROR"
@@ -127,9 +187,17 @@ function defaultStatusMessage(status: number): string {
 
 async function apiRequest<T>(
   path: string,
-  init?: RequestInit & { timeoutMs?: number }
+  init?: RequestInit & { timeoutMs?: number; allowOfflineCache?: boolean }
 ): Promise<T> {
-  const { timeoutMs = API_CONFIG.timeoutMs, signal: externalSignal, ...fetchInit } = init || {};
+  const {
+    timeoutMs = API_CONFIG.timeoutMs,
+    signal: externalSignal,
+    allowOfflineCache = false,
+    ...fetchInit
+  } = init || {};
+  const method = (fetchInit.method || "GET").toUpperCase();
+  const isSafeRead = method === "GET" || method === "HEAD";
+
   const headers = new Headers(fetchInit.headers || {});
   if (!headers.has("Accept")) {
     headers.set("Accept", "application/json");
@@ -144,96 +212,140 @@ async function apiRequest<T>(
     headers.set("Authorization", `Bearer ${inMemoryAuthToken}`);
   }
 
-  const controller = new AbortController();
-  let timedOut = false;
-  const timerId = globalThis.setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, timeoutMs);
+  let lastErr: unknown = null;
+  const candidateBases = isSafeRead ? API_CONFIG.baseUrls : [API_CONFIG.baseUrl];
 
-  const onExternalAbort = () => controller.abort();
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      globalThis.clearTimeout(timerId);
-      throw new DOMException("The operation was aborted.", "AbortError");
-    }
-    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
-  }
+  for (let i = 0; i < candidateBases.length; i++) {
+    const base = candidateBases[i];
+    const controller = new AbortController();
+    let timedOut = false;
+    const timerId = globalThis.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
 
-  let res: Response;
-  try {
-    res = await fetch(`${API_CONFIG.baseUrl}${path}`, {
-      ...fetchInit,
-      headers,
-      credentials: "include",
-      signal: controller.signal,
-    });
-  } catch (err) {
-    if (timedOut) {
-      throw new ApiError(
-        "The MedStash API request timed out. Please check your connection and try again.",
-        408,
-        "TIMEOUT"
-      );
-    }
-    if (externalSignal?.aborted || isAbortError(err)) {
-      throw err;
-    }
-    throw new ApiError(
-      "Unable to reach the MedStash API server. Please ensure the backend is running.",
-      0,
-      "NETWORK_ERROR"
-    );
-  } finally {
-    globalThis.clearTimeout(timerId);
-    externalSignal?.removeEventListener("abort", onExternalAbort);
-  }
-
-  const contentType = res.headers.get("content-type") || "";
-  if (contentType.includes("text/html")) {
-    throw new ApiError(
-      "API returned HTML instead of JSON. Verify backend deployment or VITE_API_URL configuration.",
-      502,
-      "BAD_GATEWAY"
-    );
-  }
-
-  if (!res.ok) {
-    let detail = defaultStatusMessage(res.status);
-    let details: unknown;
-    try {
-      const errBody = await res.json();
-      details = errBody?.detail;
-      if (typeof errBody?.detail === "string" && errBody.detail.trim()) {
-        detail = errBody.detail;
-      } else {
-        const formatted = formatValidationErrors(errBody?.detail);
-        if (formatted) {
-          detail = formatted;
-        }
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        globalThis.clearTimeout(timerId);
+        throw new DOMException("The operation was aborted.", "AbortError");
       }
-    } catch {
-      // Non-JSON error body; keep status-specific fallback
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
     }
 
-    if (
-      res.status === 401 &&
-      !path.startsWith("/auth/login") &&
-      !path.startsWith("/auth/register") &&
-      !path.startsWith("/auth/demo-login") &&
-      !path.startsWith("/auth/me") &&
-      typeof window !== "undefined"
-    ) {
-      window.dispatchEvent(new CustomEvent("medstash-session-expired", { detail }));
+    let res: Response;
+    try {
+      res = await fetch(`${base}${path}`, {
+        ...fetchInit,
+        headers,
+        credentials: "include",
+        signal: controller.signal,
+      });
+    } catch (err) {
+      globalThis.clearTimeout(timerId);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+      if (externalSignal?.aborted || (isAbortError(err) && !timedOut)) {
+        throw err;
+      }
+      lastErr = timedOut
+        ? new ApiError(
+            "The MedStash API request timed out while waking up. Please try again.",
+            408,
+            "TIMEOUT"
+          )
+        : new ApiError(
+            "Unable to reach the MedStash API server. Please ensure the backend is running.",
+            0,
+            "NETWORK_ERROR"
+          );
+      if (i + 1 < candidateBases.length) continue;
+      break;
+    } finally {
+      globalThis.clearTimeout(timerId);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
     }
 
-    throw new ApiError(detail, res.status, statusToErrorCode(res.status), details);
+    const contentType = res.headers.get("content-type") || "";
+    if (contentType.includes("text/html")) {
+      lastErr = new ApiError(
+        "API returned HTML instead of JSON. Verify backend deployment or VITE_API_BASE_URL configuration.",
+        502,
+        "BAD_GATEWAY"
+      );
+      if (isSafeRead && i + 1 < candidateBases.length) continue;
+      throw lastErr;
+    }
+
+    if (!res.ok) {
+      // Retry secondary deploy ONLY for transient 5xx/408 errors on safe reads
+      if (isSafeRead && [408, 502, 503, 504].includes(res.status) && i + 1 < candidateBases.length) {
+        lastErr = new ApiError(defaultStatusMessage(res.status), res.status);
+        continue;
+      }
+
+      let detail = defaultStatusMessage(res.status);
+      let details: unknown;
+      try {
+        const errBody = await res.json();
+        details = errBody?.detail ?? errBody?.error?.message;
+        if (typeof errBody?.detail === "string" && errBody.detail.trim()) {
+          detail = errBody.detail;
+        } else if (typeof errBody?.error?.message === "string" && errBody.error.message.trim()) {
+          detail = errBody.error.message;
+        } else {
+          const formatted = formatValidationErrors(errBody?.detail);
+          if (formatted) {
+            detail = formatted;
+          }
+        }
+      } catch {
+        // Non-JSON error body; keep status-specific fallback
+      }
+
+      if (
+        res.status === 401 &&
+        !path.startsWith("/auth/login") &&
+        !path.startsWith("/auth/register") &&
+        !path.startsWith("/auth/demo-login") &&
+        !path.startsWith("/auth/me") &&
+        typeof window !== "undefined"
+      ) {
+        window.dispatchEvent(new CustomEvent("medstash-session-expired", { detail }));
+      }
+
+      throw new ApiError(detail, res.status, statusToErrorCode(res.status), details);
+    }
+
+    const headerSource = res.headers.get("X-Data-Source") as DataSourceKind | null;
+    const headerProvider = res.headers.get("X-Provider") || (i > 0 ? "fallback_deploy" : "medstash_api");
+    const headerCached = res.headers.get("X-Cache") === "HIT";
+    if (headerSource) {
+      emitApiMeta(i > 0 ? "fallback_api" : headerSource, headerProvider, headerCached);
+    } else if (i > 0) {
+      emitApiMeta("fallback_api", "fallback_deploy", false);
+    }
+
+    if (res.status === 204) {
+      return undefined as T;
+    }
+    const payload = (await res.json()) as T;
+    if (isSafeRead && allowOfflineCache) {
+      writeOfflineCache(path, payload);
+    }
+    return payload;
   }
 
-  if (res.status === 204) {
-    return undefined as T;
+  // Read-only offline cache fallback (never fakes writes!)
+  if (isSafeRead && allowOfflineCache) {
+    const cached = readOfflineCache<T>(path);
+    if (cached !== null) {
+      emitApiMeta("cache", "browser_offline_cache", true);
+      return cached;
+    }
   }
-  return (await res.json()) as T;
+  throw lastErr instanceof Error
+    ? lastErr
+    : new ApiError("Unable to reach MedStash API.", 0, "NETWORK_ERROR");
 }
 
 export function haversineDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -288,6 +400,67 @@ export const api = {
   async createMedicine(data: Partial<Medicine>): Promise<Medicine> {
     return apiRequest<Medicine>("/medicines", {
       method: "POST",
+      headers: { "Idempotency-Key": generateIdempotencyKey("med") },
+      body: JSON.stringify(data),
+    });
+  },
+
+  async getMapConfig(options?: ApiRequestOptions): Promise<MapConfigResponse> {
+    const res = await apiRequest<{ ok: boolean; data: MapConfigResponse }>("/map/config", {
+      ...options,
+      allowOfflineCache: true,
+    });
+    return res.data;
+  },
+
+  async issueHoldsStreamTicket(): Promise<{ ticket: string; expiresInSeconds: number }> {
+    const res = await apiRequest<{ ok: boolean; data: { ticket: string; expiresInSeconds: number } }>(
+      "/pharmacy/holds/stream-ticket",
+      { method: "POST" }
+    );
+    return res.data;
+  },
+
+  async pollPharmacyHolds(
+    statusFilter: "PENDING" | "HANDED_OVER" | "CANCELLED" | "EXPIRED" = "PENDING",
+    etag?: string | null
+  ): Promise<{ notModified: boolean; etag: string | null; items: unknown[] }> {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "X-Requested-With": "XMLHttpRequest",
+    };
+    if (etag) headers["If-None-Match"] = etag;
+    if (inMemoryAuthToken) headers["Authorization"] = `Bearer ${inMemoryAuthToken}`;
+
+    const res = await fetch(
+      `${API_CONFIG.baseUrl}/pharmacy/holds?status=${encodeURIComponent(statusFilter)}`,
+      { method: "GET", headers, credentials: "include" }
+    );
+    if (res.status === 304) {
+      return { notModified: true, etag: res.headers.get("ETag") || etag || null, items: [] };
+    }
+    if (!res.ok) {
+      throw new ApiError(defaultStatusMessage(res.status), res.status);
+    }
+    const body = (await res.json()) as { ok: boolean; data: unknown[] };
+    return { notModified: false, etag: res.headers.get("ETag"), items: body.data || [] };
+  },
+
+  async recordWalkInSale(
+    pharmacyId: string,
+    data: {
+      medicineId: string;
+      quantity: number;
+      paymentMethod?: "cash" | "upi" | "card";
+      customerName?: string;
+      note?: string;
+      idempotencyKey?: string;
+    }
+  ): Promise<unknown> {
+    const idem = data.idempotencyKey || generateIdempotencyKey("wks");
+    return apiRequest(`/pharmacies/${encodeURIComponent(pharmacyId)}/walk-in-sales`, {
+      method: "POST",
+      headers: { "Idempotency-Key": idem },
       body: JSON.stringify(data),
     });
   },
@@ -419,10 +592,9 @@ export const api = {
     timeSlot?: string;
     idempotencyKey?: string;
   }): Promise<Reservation> {
-    const headers: Record<string, string> = {};
-    if (data.idempotencyKey) {
-      headers["Idempotency-Key"] = data.idempotencyKey;
-    }
+    const headers: Record<string, string> = {
+      "Idempotency-Key": data.idempotencyKey || generateIdempotencyKey("hold"),
+    };
     return apiRequest<Reservation>("/reservations", {
       method: "POST",
       headers,
