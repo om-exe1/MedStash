@@ -35,14 +35,43 @@ class PharmacyStockSchema(CamelModel):
     ageMinutes: Optional[int] = Field(alias="ageMinutes", default=None)
     isLive: bool = Field(alias="isLive", default=False)
     isDemo: bool = Field(alias="isDemo", default=False)
+    version: int = 1
 
 
 class StockUpdateSchema(BaseModel):
     status: Optional[Literal["Available", "Low stock", "Out of stock"]] = None
     quantity: Optional[int] = Field(default=None, ge=0, le=100000)
+    delta: Optional[int] = Field(default=None, ge=-100000, le=100000)
+    expectedVersion: Optional[int] = Field(default=None, ge=1)
+    markOut: Optional[bool] = None
     price: Optional[float] = Field(default=None, gt=0, le=1000000)
     lastUpdated: Optional[str] = None
     note: Optional[str] = Field(default=None, max_length=200)
+
+
+class WalkInSaleCreate(BaseModel):
+    medicineId: str = Field(..., min_length=1, max_length=120)
+    quantity: int = Field(..., ge=1, le=1000)
+    paymentMethod: Literal["cash", "upi", "card"] = "cash"
+    customerName: Optional[str] = Field(default=None, max_length=120)
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
+class WalkInSaleSchema(CamelModel):
+    id: str
+    receiptCode: str
+    pharmacyId: str
+    medicineId: str
+    medicineName: str
+    quantity: int
+    unitPrice: float
+    totalPrice: float
+    paymentMethod: str
+    customerName: Optional[str] = None
+    note: Optional[str] = None
+    recordedByUserId: Optional[str] = None
+    idempotentReplay: bool = False
+    createdAt: str
 
 
 class PharmacyFreshnessItemSchema(CamelModel):
@@ -126,6 +155,8 @@ class InventoryAuditLogSchema(CamelModel):
     changedByRole: str
     updateSource: str
     updateSourceLabel: str
+    action: Optional[str] = None
+    requestId: Optional[str] = None
     oldStatus: Optional[str] = None
     newStatus: str
     oldQuantity: Optional[int] = None

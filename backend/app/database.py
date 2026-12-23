@@ -118,6 +118,8 @@ def ensure_schema_updates() -> None:
                 conn.execute(text("ALTER TABLE pharmacies ADD COLUMN data_source TEXT NOT NULL DEFAULT 'pharmacy_portal'"))
             if "is_demo" not in pharm_cols:
                 conn.execute(text("ALTER TABLE pharmacies ADD COLUMN is_demo BOOLEAN NOT NULL DEFAULT 0"))
+            if "low_stock_threshold" not in pharm_cols:
+                conn.execute(text("ALTER TABLE pharmacies ADD COLUMN low_stock_threshold INTEGER NOT NULL DEFAULT 5"))
             if "last_updated_at" not in pharm_cols:
                 conn.execute(text("ALTER TABLE pharmacies ADD COLUMN last_updated_at DATETIME"))
 
@@ -166,9 +168,20 @@ def ensure_schema_updates() -> None:
                 )
             if "is_demo" not in stock_cols:
                 conn.execute(text("ALTER TABLE pharmacy_stock ADD COLUMN is_demo BOOLEAN NOT NULL DEFAULT 0"))
+            if "version" not in stock_cols:
+                conn.execute(text("ALTER TABLE pharmacy_stock ADD COLUMN version INTEGER NOT NULL DEFAULT 1"))
             conn.execute(
                 text(
                     "CREATE INDEX IF NOT EXISTS ix_pharmacy_stock_med_status_price "
                     "ON pharmacy_stock (medicine_id, status, price)"
                 )
             )
+
+        audit_cols = existing_columns("inventory_audit_logs")
+        if audit_cols:
+            if "action" not in audit_cols:
+                conn.execute(text("ALTER TABLE inventory_audit_logs ADD COLUMN action TEXT"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_inventory_audit_logs_action ON inventory_audit_logs (action)"))
+            if "request_id" not in audit_cols:
+                conn.execute(text("ALTER TABLE inventory_audit_logs ADD COLUMN request_id TEXT"))
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_inventory_audit_logs_request_id ON inventory_audit_logs (request_id)"))

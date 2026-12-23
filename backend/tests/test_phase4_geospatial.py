@@ -197,7 +197,10 @@ def test_muradnagar_nearby_osm_and_overpass_timeout_demo_fallback(monkeypatch):
     assert ext_res["meta"]["attemptedProviders"][0]["status"] == "timeout"
 
 
-def test_haversine_routing_fallback_when_external_apis_disabled():
+def test_haversine_routing_fallback_when_external_apis_disabled(monkeypatch):
+    from app.services import geospatial as geo_svc
+
+    monkeypatch.setattr(geo_svc, "ENABLE_EXTERNAL_ROUTING", False)
     r = client.get(
         "/api/geo/route",
         params={

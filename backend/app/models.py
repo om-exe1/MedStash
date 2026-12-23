@@ -69,6 +69,7 @@ class Pharmacy(Base):
     lng = Column(Float, nullable=True)
     data_source = Column(String, default="pharmacy_portal", nullable=False)  # openstreetmap, pharmacy_portal, demo_seed
     is_demo = Column(Boolean, default=False, nullable=False, index=True)
+    low_stock_threshold = Column(Integer, default=5, nullable=False)
     last_updated_at = Column(DateTime(timezone=True), default=utc_now, nullable=True)
 
     stock_items = relationship("PharmacyStock", back_populates="pharmacy", cascade="all, delete-orphan")
@@ -96,6 +97,7 @@ class PharmacyStock(Base):
     data_source = Column(String, default="pharmacy_portal", nullable=False)  # pharmacy_portal, demo_seed
     update_source = Column(String, default="pharmacy_portal", nullable=False)  # owner_manual_update, reservation_hold, reservation_cancel_restore, demo_seed
     is_demo = Column(Boolean, default=False, nullable=False)
+    version = Column(Integer, default=1, nullable=False)
 
     pharmacy = relationship("Pharmacy", back_populates="stock_items")
     medicine = relationship("Medicine", back_populates="stock_items")
@@ -207,6 +209,8 @@ class InventoryAuditLog(Base):
     changed_by_name = Column(String, nullable=False, default="System")
     changed_by_role = Column(String, nullable=False, default="system")
     update_source = Column(String, nullable=False, default="pharmacy_portal")
+    action = Column(String, nullable=True, index=True)
+    request_id = Column(String, nullable=True, index=True)
     old_status = Column(String, nullable=True)
     new_status = Column(String, nullable=False)
     old_quantity = Column(Integer, nullable=True)
@@ -236,3 +240,28 @@ class NotificationOutbox(Base):
     created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
     updated_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
     sent_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class WalkInSale(Base):
+    __tablename__ = "walk_in_sales"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_walkin_quantity_positive"),
+        CheckConstraint("unit_price > 0", name="ck_walkin_unit_price_positive"),
+        CheckConstraint("total_price > 0", name="ck_walkin_total_price_positive"),
+    )
+
+    id = Column(String, primary_key=True, index=True)
+    receipt_code = Column(String, nullable=False, unique=True, index=True)
+    idempotency_key = Column(String, nullable=False, unique=True, index=True)
+    pharmacy_id = Column(String, ForeignKey("pharmacies.id", ondelete="CASCADE"), nullable=False, index=True)
+    medicine_id = Column(String, ForeignKey("medicines.id"), nullable=False, index=True)
+    medicine_name = Column(String, nullable=False)
+    quantity = Column(Integer, nullable=False)
+    unit_price = Column(Float, nullable=False)
+    total_price = Column(Float, nullable=False)
+    payment_method = Column(String, default="cash", nullable=False)  # cash | upi | card
+    customer_name = Column(String, nullable=True)
+    note = Column(String, nullable=True)
+    recorded_by_user_id = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    request_id = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)

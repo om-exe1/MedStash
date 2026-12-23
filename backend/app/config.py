@@ -177,6 +177,16 @@ TWILIO_AUTH_TOKEN: Optional[str] = _env_optional("TWILIO_AUTH_TOKEN")
 TWILIO_FROM_NUMBER: Optional[str] = _env_optional("TWILIO_FROM_NUMBER")
 FAST2SMS_API_KEY: Optional[str] = _env_optional("FAST2SMS_API_KEY")
 
+# Optional Media Upload Storage Keys (Cloudinary -> S3/R2 fallback; never write to ephemeral disk)
+CLOUDINARY_CLOUD_NAME: Optional[str] = _env_optional("CLOUDINARY_CLOUD_NAME")
+CLOUDINARY_API_KEY: Optional[str] = _env_optional("CLOUDINARY_API_KEY")
+CLOUDINARY_API_SECRET: Optional[str] = _env_optional("CLOUDINARY_API_SECRET")
+S3_ENDPOINT_URL: Optional[str] = _env_optional("S3_ENDPOINT_URL")
+S3_BUCKET: Optional[str] = _env_optional("S3_BUCKET")
+S3_ACCESS_KEY_ID: Optional[str] = _env_optional("S3_ACCESS_KEY_ID")
+S3_SECRET_ACCESS_KEY: Optional[str] = _env_optional("S3_SECRET_ACCESS_KEY")
+S3_PUBLIC_BASE_URL: Optional[str] = _env_optional("S3_PUBLIC_BASE_URL")
+
 # Optional Cache & Observability Config
 REDIS_URL: Optional[str] = _env_optional("REDIS_URL")
 LOG_LEVEL: str = (os.getenv("LOG_LEVEL", "INFO").strip().upper()) or "INFO"
@@ -233,5 +243,7 @@ def get_config_summary() -> Dict[str, object]:
             "msg91": bool(MSG91_AUTH_KEY),
             "twilio": bool(TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER),
             "fast2sms": bool(FAST2SMS_API_KEY),
+            "cloudinary": bool(CLOUDINARY_CLOUD_NAME and CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET),
+            "s3Storage": bool(S3_ENDPOINT_URL and S3_BUCKET and S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY),
         },
     }

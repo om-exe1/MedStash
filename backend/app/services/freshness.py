@@ -132,9 +132,30 @@ def record_inventory_change(
     old_price: Optional[float],
     new_price: Optional[float],
     note: Optional[str] = None,
+    action: Optional[str] = None,
+    request_id: Optional[str] = None,
     created_at: Optional[datetime] = None,
 ) -> InventoryAuditLog:
     """Persist an immutable inventory audit change record inside the current transaction."""
+    derived_action = action
+    if not derived_action:
+        if update_source == "walkin_sale":
+            derived_action = "WALK_IN_SALE"
+        elif update_source == "reservation_hold":
+            derived_action = "HOLD_CREATED"
+        elif update_source in ("reservation_cancel_restore", "reservation_delete_restore"):
+            derived_action = "HOLD_CANCELLED"
+        elif update_source == "reservation_expired":
+            derived_action = "HOLD_EXPIRED"
+        elif old_status is None:
+            derived_action = "ADD_MEDICINE"
+        elif new_status == "Out of stock" and new_quantity == 0:
+            derived_action = "MARK_OUT"
+        elif old_price != new_price and old_quantity == new_quantity:
+            derived_action = "PRICE_CHANGE"
+        else:
+            derived_action = "STOCK_ADJUST"
+
     log = InventoryAuditLog(
         id=f"audit-{uuid.uuid4().hex[:12]}",
         pharmacy_id=pharmacy_id,
@@ -143,6 +164,8 @@ def record_inventory_change(
         changed_by_name=user.name if user else "System",
         changed_by_role=user.role if user else "system",
         update_source=update_source,
+        action=derived_action,
+        request_id=request_id,
         old_status=old_status,
         new_status=new_status,
         old_quantity=old_quantity,

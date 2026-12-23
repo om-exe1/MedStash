@@ -1,13 +1,16 @@
 import math
 import re
+import secrets
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, Request, Response, UploadFile, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from ..config import ALLOW_DEMO_SEED_FALLBACK, MIN_NEARBY_THRESHOLD, SEED_DEMO_DATA
 from ..database import get_db
-from ..models import InventoryAuditLog, Medicine, Pharmacy, PharmacyStock, User
+from ..models import InventoryAuditLog, Medicine, Pharmacy, PharmacyStock, User, WalkInSale
 from ..schemas import (
     ComparisonSort,
     Coordinates,
@@ -19,6 +22,8 @@ from ..schemas import (
     PharmacySchema,
     PharmacyStockSchema,
     StockUpdateSchema,
+    WalkInSaleCreate,
+    WalkInSaleSchema,
 )
 from ..security import require_pharmacy_owner
 from .alerts import dispatch_stock_availability_alerts
@@ -35,6 +40,7 @@ from ..services.geospatial import (
     is_valid_coord,
     to_geojson_point,
 )
+from ..services.pharmacy_helpers import lookup_barcode_with_fallback, upload_image_with_fallback
 
 router = APIRouter(prefix="/api/pharmacies", tags=["Pharmacies"])
 
@@ -86,6 +92,7 @@ def _build_pharmacy_schema(
             ageMinutes=freshness["ageMinutes"],
             isLive=freshness["isLive"],
             isDemo=bool(stock.is_demo or pharmacy.is_demo),
+            version=int(stock.version or 1),
         )
 
     dist = pharmacy.distance
@@ -572,16 +579,53 @@ async def search_area_pharmacies(
     return []
 
 
+@router.get("/barcode/{barcode}")
+async def lookup_pharmacy_barcode(
+    barcode: str,
+    _current_user: User = Depends(require_pharmacy_owner),
+    db: Session = Depends(get_db),
+):
+    """Optional barcode lookup helper: local DB barcode index -> OpenFDA NDC -> manual prompt."""
+    try:
+        res = await lookup_barcode_with_fallback(barcode, db=db)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
+    return send_success(res["result"], res["meta"], status_code=200)
+
+
+@router.post("/media/upload")
+async def upload_store_media(
+    file: UploadFile = File(...),
+    _current_user: User = Depends(require_pharmacy_owner),
+):
+    """Optional cloud image upload (Cloudinary -> S3/R2). Never writes to ephemeral local disk."""
+    content = await file.read()
+    try:
+        res = await upload_image_with_fallback(
+            content,
+            filename=file.filename or "upload.png",
+            content_type=file.content_type or "application/octet-stream",
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
+    if not res["uploaded"]:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=res["message"])
+    return send_success(res["asset"], res["meta"], status_code=201)
+
+
 @router.get("/{pharmacy_id}/audit-history", response_model=List[InventoryAuditLogSchema])
 def get_inventory_audit_history(
+    request: Request,
     pharmacy_id: str,
     medicine_id: Optional[str] = Query(None, description="Optional filter by medicine ID"),
     update_source: Optional[str] = Query(None, description="Optional filter by update source"),
+    action: Optional[str] = Query(None, description="Optional filter by canonical action code"),
+    page: int = Query(1, ge=1),
     limit: int = Query(50, ge=1, le=200),
     current_user: User = Depends(require_pharmacy_owner),
     db: Session = Depends(get_db),
 ):
-    """Return chronological inventory audit logs strictly for the authenticated owner's pharmacy."""
+    """Return immutable paginated inventory audit logs strictly for the authenticated owner's pharmacy."""
     if current_user.pharmacy_id != pharmacy_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -593,15 +637,19 @@ def get_inventory_audit_history(
         query = query.filter(InventoryAuditLog.medicine_id == medicine_id.strip())
     if update_source and update_source.strip():
         query = query.filter(InventoryAuditLog.update_source == update_source.strip())
+    if action and action.strip():
+        query = query.filter(InventoryAuditLog.action == action.strip().upper())
 
+    offset = (page - 1) * limit
     logs = (
         query.order_by(InventoryAuditLog.created_at.desc(), InventoryAuditLog.id.desc())
+        .offset(offset)
         .limit(limit)
         .all()
     )
     med_lookup = {m.id: m.name for m in db.query(Medicine.id, Medicine.name).all()}
 
-    return [
+    items = [
         InventoryAuditLogSchema(
             id=log.id,
             pharmacyId=log.pharmacy_id,
@@ -612,6 +660,8 @@ def get_inventory_audit_history(
             changedByRole=log.changed_by_role,
             updateSource=log.update_source,
             updateSourceLabel=format_update_source_label(log.update_source),
+            action=log.action,
+            requestId=log.request_id,
             oldStatus=log.old_status,
             newStatus=log.new_status,
             oldQuantity=log.old_quantity,
@@ -623,6 +673,255 @@ def get_inventory_audit_history(
         )
         for log in logs
     ]
+    if wants_envelope(request):
+        return send_success(
+            {"items": [i.model_dump() for i in items], "page": page, "limit": limit},
+            build_meta(source="live", provider="medstash_db"),
+        )
+    return items
+
+
+@router.get("/{pharmacy_id}/walk-in-sales", response_model=List[WalkInSaleSchema])
+def list_walk_in_sales(
+    pharmacy_id: str,
+    limit: int = Query(50, ge=1, le=200),
+    current_user: User = Depends(require_pharmacy_owner),
+    db: Session = Depends(get_db),
+):
+    """List walk-in sale receipts strictly for the authenticated owner's pharmacy."""
+    if current_user.pharmacy_id != pharmacy_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to inspect walk-in sales for another pharmacy",
+        )
+    rows = (
+        db.query(WalkInSale)
+        .filter(WalkInSale.pharmacy_id == pharmacy_id)
+        .order_by(WalkInSale.created_at.desc(), WalkInSale.id.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        WalkInSaleSchema(
+            id=r.id,
+            receiptCode=r.receipt_code,
+            pharmacyId=r.pharmacy_id,
+            medicineId=r.medicine_id,
+            medicineName=r.medicine_name,
+            quantity=r.quantity,
+            unitPrice=r.unit_price,
+            totalPrice=r.total_price,
+            paymentMethod=r.payment_method,
+            customerName=r.customer_name,
+            note=r.note,
+            recordedByUserId=r.recorded_by_user_id,
+            idempotentReplay=False,
+            createdAt=r.created_at.isoformat() if r.created_at else "",
+        )
+        for r in rows
+    ]
+
+
+@router.post("/{pharmacy_id}/walk-in-sales", response_model=WalkInSaleSchema, status_code=status.HTTP_201_CREATED)
+def record_walk_in_sale(
+    request: Request,
+    pharmacy_id: str,
+    sale_data: WalkInSaleCreate,
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
+    current_user: User = Depends(require_pharmacy_owner),
+    db: Session = Depends(get_db),
+):
+    """Atomically record a walk-in sale with required Idempotency-Key deduplication."""
+    if current_user.pharmacy_id != pharmacy_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to record walk-in sales for another pharmacy",
+        )
+
+    clean_idem = (idempotency_key or "").strip()
+    if not clean_idem:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Idempotency-Key header is required for walk-in sales to prevent duplicate stock deductions.",
+        )
+
+    scoped_idem = f"{pharmacy_id}:{clean_idem}"
+    existing = db.query(WalkInSale).filter(WalkInSale.idempotency_key == scoped_idem).first()
+    if existing:
+        return WalkInSaleSchema(
+            id=existing.id,
+            receiptCode=existing.receipt_code,
+            pharmacyId=existing.pharmacy_id,
+            medicineId=existing.medicine_id,
+            medicineName=existing.medicine_name,
+            quantity=existing.quantity,
+            unitPrice=existing.unit_price,
+            totalPrice=existing.total_price,
+            paymentMethod=existing.payment_method,
+            customerName=existing.customer_name,
+            note=existing.note,
+            recordedByUserId=existing.recorded_by_user_id,
+            idempotentReplay=True,
+            createdAt=existing.created_at.isoformat() if existing.created_at else "",
+        )
+
+    pharmacy = db.query(Pharmacy).filter(Pharmacy.id == pharmacy_id).first()
+    if not pharmacy:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pharmacy not found")
+
+    med = db.query(Medicine).filter(Medicine.id == sale_data.medicineId).first()
+    if not med:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Medicine not found")
+
+    stock_before = (
+        db.query(PharmacyStock)
+        .filter(
+            PharmacyStock.pharmacy_id == pharmacy_id,
+            PharmacyStock.medicine_id == sale_data.medicineId,
+        )
+        .first()
+    )
+    if not stock_before:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"{med.name} is not stocked in your pharmacy inventory.",
+        )
+    if stock_before.price is None or not math.isfinite(stock_before.price) or stock_before.price <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Medicine price is invalid. Update unit price before recording a walk-in sale.",
+        )
+
+    old_status = stock_before.status
+    old_qty = stock_before.quantity
+    old_price = stock_before.price
+    unit_price = float(stock_before.price)
+    total_price = round(unit_price * sale_data.quantity, 2)
+    threshold = int(pharmacy.low_stock_threshold or 5)
+
+    # Atomic conditional stock decrement — prevents negative stock under concurrency
+    updated_rows = (
+        db.query(PharmacyStock)
+        .filter(
+            PharmacyStock.pharmacy_id == pharmacy_id,
+            PharmacyStock.medicine_id == sale_data.medicineId,
+            PharmacyStock.quantity.isnot(None),
+            PharmacyStock.quantity >= sale_data.quantity,
+        )
+        .update(
+            {
+                PharmacyStock.quantity: PharmacyStock.quantity - sale_data.quantity,
+                PharmacyStock.version: PharmacyStock.version + 1,
+            },
+            synchronize_session=False,
+        )
+    )
+    if updated_rows == 0:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Insufficient stock for {med.name}. Available units: {old_qty if old_qty is not None else 0}.",
+        )
+
+    db.expire(stock_before)
+    stock = (
+        db.query(PharmacyStock)
+        .filter(
+            PharmacyStock.pharmacy_id == pharmacy_id,
+            PharmacyStock.medicine_id == sale_data.medicineId,
+        )
+        .first()
+    )
+    now = datetime.now(timezone.utc)
+    new_qty = int(stock.quantity or 0)
+    stock.status = "Out of stock" if new_qty == 0 else ("Low stock" if new_qty <= threshold else "Available")
+    stock.last_updated = now.strftime("%b %d, %H:%M UTC")
+    stock.last_updated_at = now
+    stock.update_source = "walkin_sale"
+    if not pharmacy.is_demo:
+        stock.is_demo = False
+    pharmacy.last_updated_at = now
+
+    req_id = getattr(request.state, "request_id", None)
+    receipt = WalkInSale(
+        id=f"sale-{uuid.uuid4().hex[:12]}",
+        receipt_code=f"WKS-{secrets.token_hex(3).upper()}",
+        idempotency_key=scoped_idem,
+        pharmacy_id=pharmacy_id,
+        medicine_id=sale_data.medicineId,
+        medicine_name=med.name,
+        quantity=sale_data.quantity,
+        unit_price=unit_price,
+        total_price=total_price,
+        payment_method=sale_data.paymentMethod,
+        customer_name=(sale_data.customerName or "").strip() or None,
+        note=(sale_data.note or "").strip() or None,
+        recorded_by_user_id=current_user.id,
+        request_id=req_id,
+        created_at=now,
+    )
+    db.add(receipt)
+    record_inventory_change(
+        db,
+        pharmacy_id=pharmacy_id,
+        medicine_id=sale_data.medicineId,
+        user=current_user,
+        update_source="walkin_sale",
+        action="WALK_IN_SALE",
+        request_id=req_id,
+        old_status=old_status,
+        new_status=stock.status,
+        old_quantity=old_qty,
+        new_quantity=new_qty,
+        old_price=old_price,
+        new_price=unit_price,
+        note=sale_data.note or f"Walk-in sale {receipt.receipt_code} ({sale_data.quantity} unit(s))",
+        created_at=now,
+    )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        replay = db.query(WalkInSale).filter(WalkInSale.idempotency_key == scoped_idem).first()
+        if replay:
+            return WalkInSaleSchema(
+                id=replay.id,
+                receiptCode=replay.receipt_code,
+                pharmacyId=replay.pharmacy_id,
+                medicineId=replay.medicine_id,
+                medicineName=replay.medicine_name,
+                quantity=replay.quantity,
+                unitPrice=replay.unit_price,
+                totalPrice=replay.total_price,
+                paymentMethod=replay.payment_method,
+                customerName=replay.customer_name,
+                note=replay.note,
+                recordedByUserId=replay.recorded_by_user_id,
+                idempotentReplay=True,
+                createdAt=replay.created_at.isoformat() if replay.created_at else "",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Duplicate walk-in sale conflict. Please retry with a fresh Idempotency-Key.",
+        )
+
+    db.refresh(receipt)
+    return WalkInSaleSchema(
+        id=receipt.id,
+        receiptCode=receipt.receipt_code,
+        pharmacyId=receipt.pharmacy_id,
+        medicineId=receipt.medicine_id,
+        medicineName=receipt.medicine_name,
+        quantity=receipt.quantity,
+        unitPrice=receipt.unit_price,
+        totalPrice=receipt.total_price,
+        paymentMethod=receipt.payment_method,
+        customerName=receipt.customer_name,
+        note=receipt.note,
+        recordedByUserId=receipt.recorded_by_user_id,
+        idempotentReplay=False,
+        createdAt=receipt.created_at.isoformat() if receipt.created_at else "",
+    )
 
 
 @router.get("/{pharmacy_id}/freshness", response_model=PharmacyFreshnessReportSchema)
@@ -726,17 +1025,24 @@ def get_pharmacy_by_id(
 @router.put("/{pharmacy_id}/inventory/{medicine_id}", response_model=PharmacyStockSchema)
 @router.post("/{pharmacy_id}/inventory/{medicine_id}", response_model=PharmacyStockSchema)
 def update_pharmacy_stock(
+    request: Request,
     pharmacy_id: str,
     medicine_id: str,
     update_data: StockUpdateSchema,
     current_user: User = Depends(require_pharmacy_owner),
     db: Session = Depends(get_db),
 ):
-    """Update or add a medicine stock entry for the authenticated owner's pharmacy."""
+    """Update or add a medicine stock entry atomically with version/non-negative guards."""
     if current_user.pharmacy_id != pharmacy_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You are not authorized to modify inventory for another pharmacy",
+        )
+
+    if update_data.price is not None and not math.isfinite(update_data.price):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Price must be a finite positive number.",
         )
 
     pharmacy = db.query(Pharmacy).filter(Pharmacy.id == pharmacy_id).first()
@@ -749,6 +1055,7 @@ def update_pharmacy_stock(
 
     now = datetime.now(timezone.utc)
     timestamp_label = now.strftime("%b %d, %H:%M UTC")
+    req_id = getattr(request.state, "request_id", None)
     stock = (
         db.query(PharmacyStock)
         .filter(
@@ -762,11 +1069,25 @@ def update_pharmacy_stock(
     old_quantity = stock.quantity if stock else None
     old_price = stock.price if stock else None
     source_tag = "owner_manual_update"
+    action_code: Optional[str] = None
 
     if not stock:
-        qty = update_data.quantity if update_data.quantity is not None else 0
+        if update_data.delta is not None and update_data.delta < 0:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot decrement stock below zero for a medicine not yet in inventory.",
+            )
+        if update_data.markOut:
+            qty = 0
+        elif update_data.quantity is not None:
+            qty = update_data.quantity
+        elif update_data.delta is not None:
+            qty = update_data.delta
+        else:
+            qty = 0
         price = update_data.price if update_data.price is not None else med.base_price
-        derived_status = _derive_stock_status(qty, update_data.status)
+        req_status = "Out of stock" if update_data.markOut else update_data.status
+        derived_status = _derive_stock_status(qty, req_status)
         stock = PharmacyStock(
             pharmacy_id=pharmacy_id,
             medicine_id=medicine_id,
@@ -780,23 +1101,82 @@ def update_pharmacy_stock(
             data_source="pharmacy_portal",
             update_source=source_tag,
             is_demo=bool(pharmacy.is_demo),
+            version=1,
         )
         db.add(stock)
+        action_code = "ADD_MEDICINE"
     else:
-        if update_data.quantity is not None:
-            stock.quantity = update_data.quantity
+        if update_data.expectedVersion is not None and int(stock.version or 1) != update_data.expectedVersion:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Stock was modified concurrently by another request. Refresh inventory and retry.",
+            )
+
+        if update_data.delta is not None:
+            delta_val = int(update_data.delta)
+            q_filter = [
+                PharmacyStock.pharmacy_id == pharmacy_id,
+                PharmacyStock.medicine_id == medicine_id,
+                PharmacyStock.quantity.isnot(None),
+            ]
+            if delta_val < 0:
+                q_filter.append(PharmacyStock.quantity >= abs(delta_val))
+            if update_data.expectedVersion is not None:
+                q_filter.append(PharmacyStock.version == update_data.expectedVersion)
+            updated = (
+                db.query(PharmacyStock)
+                .filter(*q_filter)
+                .update(
+                    {
+                        PharmacyStock.quantity: PharmacyStock.quantity + delta_val,
+                        PharmacyStock.version: PharmacyStock.version + 1,
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if updated == 0:
+                db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Stock update rejected: would result in negative quantity or stale version conflict.",
+                )
+            db.expire(stock)
+            stock = (
+                db.query(PharmacyStock)
+                .filter(
+                    PharmacyStock.pharmacy_id == pharmacy_id,
+                    PharmacyStock.medicine_id == medicine_id,
+                )
+                .first()
+            )
+        else:
+            if update_data.quantity is not None:
+                stock.quantity = update_data.quantity
+            if update_data.markOut or (update_data.status == "Out of stock" and update_data.quantity is None):
+                stock.quantity = 0
+                action_code = "MARK_OUT"
+            stock.version = int(stock.version or 1) + 1
+
         if update_data.price is not None:
             stock.price = update_data.price
-        if update_data.status == "Out of stock" and update_data.quantity is None:
-            stock.quantity = 0
-        stock.status = _derive_stock_status(stock.quantity, update_data.status)
+        req_status = "Out of stock" if update_data.markOut else update_data.status
+        stock.status = _derive_stock_status(stock.quantity, req_status)
         stock.last_updated = update_data.lastUpdated or timestamp_label
         stock.last_updated_at = now
         stock.inventory_verified = not pharmacy.is_demo
         stock.inventory_verification_status = "demo" if pharmacy.is_demo else "owner_reported"
         stock.data_source = "pharmacy_portal"
         stock.update_source = source_tag
-        stock.is_demo = bool(pharmacy.is_demo)
+        if not pharmacy.is_demo:
+            stock.is_demo = False
+
+        if not action_code:
+            if update_data.price is not None and old_price != stock.price and old_quantity == stock.quantity:
+                action_code = "PRICE_CHANGE"
+            elif stock.status == "Out of stock" and stock.quantity == 0:
+                action_code = "MARK_OUT"
+            else:
+                action_code = "STOCK_ADJUST"
 
     pharmacy.last_updated_at = now
     record_inventory_change(
@@ -805,6 +1185,8 @@ def update_pharmacy_stock(
         medicine_id=medicine_id,
         user=current_user,
         update_source=source_tag,
+        action=action_code,
+        request_id=req_id,
         old_status=old_status,
         new_status=stock.status,
         old_quantity=old_quantity,
@@ -846,4 +1228,5 @@ def update_pharmacy_stock(
         ageMinutes=freshness["ageMinutes"],
         isLive=freshness["isLive"],
         isDemo=bool(stock.is_demo),
+        version=int(stock.version or 1),
     )
