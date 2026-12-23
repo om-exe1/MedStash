@@ -262,3 +262,15 @@ def test_rbac_post_verify_bulk_upsert_and_barcode_lookup(monkeypatch):
 
     monkeypatch.setattr(medicines_router, "lookup_barcode_with_fallback", mock_miss)
     assert client.get("/api/medicines/barcode/999999999999").status_code == 404
+
+
+def test_extended_12k_pack_loads_idempotently():
+    from seed_extended_catalog import PACK_PATH, seed_extended_catalog
+
+    assert PACK_PATH.exists(), "indian_catalog_12k.ndjson.gz pack must exist"
+    with SessionLocal() as db:
+        first = seed_extended_catalog(db, limit=60, force=True)
+        second = seed_extended_catalog(db, limit=60, force=True)
+    assert first["inserted"] >= 50
+    assert second["inserted"] == 0
+    assert first["afterCount"] == second["afterCount"]

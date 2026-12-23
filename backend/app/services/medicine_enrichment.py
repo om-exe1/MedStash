@@ -128,9 +128,26 @@ def match_catalog_db(raw_query: str, db: Optional[Session]) -> Optional[Dict[str
     if len(query_norm) < 2:
         return None
 
+    from sqlalchemy import or_
+
+    prefix = query_norm[: min(len(query_norm), 4)]
+    candidates = (
+        db.query(Medicine)
+        .filter(
+            or_(
+                Medicine.normalized_name.ilike(f"{prefix}%"),
+                Medicine.name.ilike(f"%{query_norm}%"),
+                Medicine.generic.ilike(f"%{prefix}%"),
+            )
+        )
+        .order_by(Medicine.usage_count.desc(), Medicine.popular.desc(), Medicine.name.asc())
+        .limit(80)
+        .all()
+    )
+
     best_med: Optional[Medicine] = None
     best_score = 0.0
-    for med in db.query(Medicine).all():
+    for med in candidates:
         for field in (med.name, med.generic):
             sc = _best_fuzzy_score(query_norm, field)
             if sc > best_score:

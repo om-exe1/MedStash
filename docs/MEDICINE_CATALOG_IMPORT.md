@@ -8,19 +8,20 @@ MedStash keeps a **strict separation** between:
 
 ---
 
-## 1. Quick Starter Seed (64 Common Indian Reference Medicines)
+## 1. Built-in Catalog Packs (Starter 64 + Extended 12,000)
 
-Runs idempotently (safe to execute repeatedly — second run inserts `0` duplicates):
+- **Starter Seed (`starter_medicines.json`):** 64 curated common Indian reference medicines (`source: "starter_seed"`). Runs idempotently (`npm run seed:medicines`).
+- **Extended 12,000-Medicine Pack (`indian_catalog_12k.ndjson.gz`, ~268 KB):** Curated, deduplicated, non-discontinued subset of 12,000 real Indian medicines across **A–Z** (`460–500` per letter, top manufacturers prioritized) derived from the public [`junioralive/Indian-Medicine-Dataset`](https://github.com/junioralive/Indian-Medicine-Dataset) (`source: "dataset_import"`, zero fake stock counts). Loads automatically in the background on non-Vercel startups when `SEED_EXTENDED_CATALOG=true` (default), or manually via:
 
 ```bash
 # Windows PowerShell (from repo root)
-npm run seed:medicines
+npm run seed:catalog-12k
 
 # Or directly with Python (Linux/macOS/Render shell)
-python backend/scripts/seed_medicines.py
+python backend/scripts/seed_extended_catalog.py
 ```
 
-*(Note: `starter_medicines.json` is tagged `source: "starter_seed"` and is a starter reference set — not the entire Indian medicine market.)*
+*(Repeated runs skip in `<1ms` once 10,000+ medicines exist and insert `0` duplicates.)*
 
 ---
 

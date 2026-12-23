@@ -15,6 +15,7 @@ os.environ.setdefault("SEED_DEMO_DATA", "true")
 os.environ.setdefault("ENABLE_DEMO_LOGIN", "true")
 os.environ.setdefault("RATE_LIMIT_ENABLED", "false")
 os.environ.setdefault("HOLD_SWEEPER_ENABLED", "false")
+os.environ.setdefault("SEED_EXTENDED_CATALOG", "false")
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:

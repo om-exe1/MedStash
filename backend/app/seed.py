@@ -349,9 +349,16 @@ def seed_medicines_catalog(db: Session) -> None:
             existing_keys.add(dkey)
         db.commit()
     else:
-        # Backfill missing Master Catalog fields on legacy rows cleanly
+        # Backfill missing Master Catalog fields on legacy rows ONLY (avoid loading 10k+ rows on every boot)
+        from sqlalchemy import or_
+
+        legacy_rows = (
+            db.query(Medicine)
+            .filter(or_(Medicine.normalized_name.is_(None), Medicine.dedupe_key.is_(None)))
+            .all()
+        )
         dirty = False
-        for m in db.query(Medicine).all():
+        for m in legacy_rows:
             if not m.normalized_name:
                 m.normalized_name = normalize_text(m.name)
                 dirty = True

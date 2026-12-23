@@ -335,9 +335,14 @@ def get_medicines(
     if source and source.strip():
         query = query.filter(Medicine.source == source.strip())
 
-    # Legacy backwards-compatible array response for existing AppContext & test_api.py
+    # Legacy backwards-compatible array response (capped at 120 popular/matching rows so large catalogs stay fast)
     if not use_envelope:
-        return [_to_schema(m).model_dump() for m in query.all()]
+        legacy_rows = (
+            query.order_by(Medicine.usage_count.desc(), Medicine.popular.desc(), Medicine.verified.desc(), Medicine.name.asc())
+            .limit(120)
+            .all()
+        )
+        return [_to_schema(m).model_dump() for m in legacy_rows]
 
     total_known = query.count()
     eff_limit = min(50, max(1, limit or 20))
@@ -548,7 +553,42 @@ async def search_medicines(
     med_query = db.query(Medicine)
     if category and category != "All":
         med_query = med_query.filter(Medicine.category == category)
-    all_meds = med_query.all()
+
+    # SQL prefilter to avoid loading 10k-250k ORM rows into Python memory on every search
+    if len(clean_q) >= 2:
+        search_filters = [
+            Medicine.normalized_name.ilike(f"%{clean_q}%"),
+            Medicine.name.ilike(f"%{clean_q}%"),
+            Medicine.generic.ilike(f"%{clean_q}%"),
+            Medicine.manufacturer.ilike(f"%{clean_q}%"),
+            Medicine.category.ilike(f"%{clean_q}%"),
+        ]
+        if len(clean_q) >= 4:
+            search_filters.append(Medicine.normalized_name.ilike(f"{clean_q[:4]}%"))
+            search_filters.append(Medicine.generic.ilike(f"%{clean_q[:4]}%"))
+        if salt_hint:
+            hint_tok = normalize_query_text(salt_hint).split()[0] if normalize_query_text(salt_hint) else ""
+            if len(hint_tok) >= 3:
+                search_filters.append(Medicine.generic.ilike(f"%{hint_tok}%"))
+        all_meds = (
+            med_query.filter(or_(*search_filters))
+            .order_by(Medicine.usage_count.desc(), Medicine.popular.desc(), Medicine.verified.desc(), Medicine.name.asc())
+            .limit(250)
+            .all()
+        )
+    elif len(clean_q) == 1:
+        all_meds = (
+            med_query.filter(or_(Medicine.normalized_name.ilike(f"{clean_q}%"), Medicine.generic.ilike(f"{clean_q}%")))
+            .order_by(Medicine.usage_count.desc(), Medicine.popular.desc(), Medicine.name.asc())
+            .limit(250)
+            .all()
+        )
+    else:
+        all_meds = (
+            med_query.order_by(Medicine.usage_count.desc(), Medicine.popular.desc(), Medicine.verified.desc(), Medicine.name.asc())
+            .limit(250)
+            .all()
+        )
 
     scored: List[Dict[str, Any]] = []
     for med in all_meds:
@@ -716,9 +756,18 @@ def get_medicine_substitutes(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Medicine not found")
 
     base_salt_norm = normalize_query_text(base_med.generic)
+    salt_tok = base_salt_norm.split()[0] if base_salt_norm else ""
+    cand_q = db.query(Medicine).filter(Medicine.id != medicine_id)
+    if len(salt_tok) >= 3:
+        cand_q = cand_q.filter(Medicine.generic.ilike(f"%{salt_tok}%"))
+    cand_pool = (
+        cand_q.order_by(Medicine.usage_count.desc(), Medicine.verified.desc(), Medicine.name.asc())
+        .limit(180)
+        .all()
+    )
     candidates = [
         m
-        for m in db.query(Medicine).filter(Medicine.id != medicine_id).all()
+        for m in cand_pool
         if base_salt_norm and (
             normalize_query_text(m.generic) == base_salt_norm
             or base_salt_norm in normalize_query_text(m.generic)

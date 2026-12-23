@@ -182,8 +182,20 @@ def find_catalog_substitutes(db: Session, base_med: Medicine, *, limit: int = 12
     if not base_keys:
         return []
 
+    # SQL prefilter on first active ingredient token so 10k-250k row catalogs never scan the whole table
+    primary_token = sorted(base_keys, key=len, reverse=True)[0]
+    prefilter_tok = primary_token.split()[0] if primary_token else ""
+    q = db.query(Medicine).filter(Medicine.id != base_med.id)
+    if len(prefilter_tok) >= 3:
+        q = q.filter(Medicine.generic.ilike(f"%{prefilter_tok}%"))
+    pool = (
+        q.order_by(Medicine.usage_count.desc(), Medicine.verified.desc(), Medicine.name.asc())
+        .limit(200)
+        .all()
+    )
+
     candidates: List[Medicine] = []
-    for m in db.query(Medicine).filter(Medicine.id != base_med.id).all():
+    for m in pool:
         m_keys = parse_ingredients_keyset(
             m.active_ingredients if isinstance(m.active_ingredients, list) else None,
             m.generic,
@@ -240,11 +252,26 @@ def local_autocomplete_matches(db: Session, raw_query: str, *, limit: int = 12) 
             sc = 0.78
         scored.append((sc, int(m.usage_count or 0), m.name.lower(), m))
 
-    # If local direct hits are sparse and query is >= 3 chars, run fast alias + fuzzy pass for typos like "paracetmol"
+    # If local direct hits are sparse and query is >= 3 chars, run fast alias + bounded fuzzy pass for typos like "paracetmol"
     if len(scored) < limit and len(clean) >= 3:
         alias_hit = match_local_salt_map(clean)
         alias_salt = normalize_text(alias_hit.get("genericSalt") or "") if alias_hit else ""
-        pool = db.query(Medicine).all()
+        filters = [
+            Medicine.normalized_name.ilike(f"{clean[:3]}%"),
+            Medicine.generic.ilike(f"{clean[:3]}%"),
+            Medicine.normalized_name.ilike(f"%{clean[:4]}%") if len(clean) >= 4 else Medicine.normalized_name.ilike(f"%{clean}%"),
+        ]
+        if alias_salt:
+            salt_root = alias_salt.split()[0]
+            if len(salt_root) >= 3:
+                filters.append(Medicine.generic.ilike(f"%{salt_root}%"))
+        pool = (
+            db.query(Medicine)
+            .filter(or_(*filters))
+            .order_by(Medicine.usage_count.desc(), Medicine.popular.desc(), Medicine.name.asc())
+            .limit(180)
+            .all()
+        )
         for m in pool:
             if m.id in seen_ids:
                 continue

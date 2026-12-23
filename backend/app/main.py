@@ -20,6 +20,7 @@ from .config import (
     HOLD_SWEEPER_ENABLED,
     IS_VERCEL,
     SEED_DEMO_DATA,
+    SEED_EXTENDED_CATALOG,
     get_config_summary,
 )
 from .database import Base, SessionLocal, engine, ensure_schema_updates
@@ -55,9 +56,36 @@ def initialize_database() -> None:
         logger.info("MedStash backend initialized: %s", get_config_summary())
 
 
+def _run_extended_catalog_seed_bg() -> None:
+    """Populate the 12,000+ Indian reference medicine pack in the background without blocking startup."""
+    import sys
+    from pathlib import Path
+
+    db = SessionLocal()
+    try:
+        scripts_dir = str(Path(__file__).resolve().parent.parent / "scripts")
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        from seed_extended_catalog import seed_extended_catalog  # type: ignore[import-not-found]
+
+        result = seed_extended_catalog(db)
+        logger.info("Extended catalog check/seed completed: %s", result)
+    except Exception as exc:
+        db.rollback()
+        logger.warning("Extended catalog background seed failed safely: %s", exc)
+    finally:
+        db.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     initialize_database()
+    if SEED_EXTENDED_CATALOG and not IS_VERCEL:
+        threading.Thread(
+            target=_run_extended_catalog_seed_bg,
+            name="medstash-catalog-12k-seed",
+            daemon=True,
+        ).start()
     stop_event = asyncio.Event()
     sweeper_task = None
     if HOLD_SWEEPER_ENABLED:
