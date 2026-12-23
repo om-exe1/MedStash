@@ -24,7 +24,13 @@ import {
 import { SearchBox } from "../components/SearchBox";
 import { PharmacyCard } from "../components/PharmacyCard";
 import { MedicineFlipCard } from "../components/MedicineFlipCard";
-import { Medicine, ComparisonSort, PharmacyComparisonResponse } from "../types/domain";
+import {
+  Medicine,
+  CatalogAutocompleteItem,
+  CatalogPageResponse,
+  ComparisonSort,
+  PharmacyComparisonResponse,
+} from "../types/domain";
 import { useApp } from "../context/AppContext";
 import { api, haversineDistance, isAbortError } from "../services/api";
 import {
@@ -93,7 +99,16 @@ export const SearchPage: React.FC = () => {
   const [open24Only, setOpen24Only] = useState<boolean>(false);
   const [prescriptionType, setPrescriptionType] = useState<"all" | "otc" | "rx">("all");
   const [sortBy, setSortBy] = useState<ComparisonSort>("smart");
-  const [viewMode, setViewMode] = useState<"list" | "stores">("list");
+  const [viewMode, setViewMode] = useState<"list" | "stores" | "directory">("list");
+  const [directoryLetter, setDirectoryLetter] = useState<string>("All");
+  const [directoryPage, setDirectoryPage] = useState<number>(1);
+  const [directoryData, setDirectoryData] = useState<CatalogPageResponse | null>(null);
+  const [loadingDirectory, setLoadingDirectory] = useState<boolean>(false);
+  const [catalogAutoInput, setCatalogAutoInput] = useState<string>(urlQuery);
+  const [catalogAutoItems, setCatalogAutoItems] = useState<CatalogAutocompleteItem[]>([]);
+  const [catalogAutoDisclaimer, setCatalogAutoDisclaimer] = useState<string>("");
+  const [catalogAutoOpen, setCatalogAutoOpen] = useState<boolean>(false);
+  const [catalogAutoLoading, setCatalogAutoLoading] = useState<boolean>(false);
   const [areaInput, setAreaInput] = useState<string>("");
   const [isSearchingArea, setIsSearchingArea] = useState<boolean>(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState<boolean>(false);
@@ -107,6 +122,69 @@ export const SearchPage: React.FC = () => {
   useEffect(() => {
     setSelectedCategory(urlCategory);
   }, [urlCategory]);
+
+  useEffect(() => {
+    setCatalogAutoInput(urlQuery);
+  }, [urlQuery]);
+
+  // Debounced (260ms) catalog autocomplete suggestions (clearly separate from store stock)
+  useEffect(() => {
+    const q = catalogAutoInput.trim();
+    if (q.length < 2 || !catalogAutoOpen) {
+      if (q.length < 2) setCatalogAutoItems([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setCatalogAutoLoading(true);
+      try {
+        const res = await api.autocompleteMedicines(q, 8, { signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setCatalogAutoItems(res.items);
+          setCatalogAutoDisclaimer(res.disclaimer);
+        }
+      } catch (err) {
+        if (!isAbortError(err) && !controller.signal.aborted) {
+          setCatalogAutoItems([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) setCatalogAutoLoading(false);
+      }
+    }, 260);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [catalogAutoInput, catalogAutoOpen]);
+
+  // Paginated Master Medicine Catalog A-Z directory query
+  useEffect(() => {
+    if (viewMode !== "directory") return;
+    const controller = new AbortController();
+    setLoadingDirectory(true);
+    api
+      .getCatalogMedicines(
+        {
+          q: urlQuery || undefined,
+          category: selectedCategory !== "All" ? selectedCategory : undefined,
+          letter: directoryLetter !== "All" ? directoryLetter : undefined,
+          page: directoryPage,
+          limit: 12,
+          sort: "name_asc",
+        },
+        { signal: controller.signal }
+      )
+      .then((res) => {
+        if (!controller.signal.aborted) setDirectoryData(res);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setDirectoryData(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingDirectory(false);
+      });
+    return () => controller.abort();
+  }, [viewMode, urlQuery, selectedCategory, directoryLetter, directoryPage]);
 
   // Lightweight sentinel observer to raise frosted command bar shadow when stuck.
   useEffect(() => {
@@ -483,12 +561,80 @@ export const SearchPage: React.FC = () => {
         className="surface-glass-dock sticky top-[5.25rem] z-[900] rounded-2xl p-3.5 sm:p-4 space-y-3"
       >
         <div className="flex flex-col lg:flex-row lg:items-center gap-3">
-          <div className="flex-1 min-w-0">
-            <SearchBox
-              defaultValue={urlQuery}
-              placeholder="Search medicine (e.g. Paracetamol, Dolo 650), salt, or symptom..."
-              onSearchSubmit={applySearchQuery}
-            />
+          <div className="flex-1 min-w-0 relative">
+            <div onFocus={() => setCatalogAutoOpen(true)}>
+              <SearchBox
+                defaultValue={urlQuery}
+                hideInternalDropdown
+                placeholder="Search medicine (e.g. Paracetamol, Dolo 650), salt, or symptom..."
+                onQueryChange={(val) => {
+                  setCatalogAutoInput(val);
+                  setCatalogAutoOpen(val.trim().length >= 2);
+                }}
+                onSearchSubmit={(q) => {
+                  setCatalogAutoOpen(false);
+                  setCatalogAutoInput(q);
+                  applySearchQuery(q);
+                }}
+              />
+            </div>
+
+            {catalogAutoOpen && catalogAutoItems.length > 0 && (
+              <div
+                role="listbox"
+                aria-label="Medicines in Catalog suggestions"
+                className="absolute left-0 right-0 mt-1.5 z-[950] max-h-72 overflow-y-auto rounded-2xl bg-white border border-[#CBD5E1] shadow-xl divide-y divide-[#E2E8F0]"
+              >
+                <div className="px-3.5 py-2 bg-[#F8FAFC] flex items-center justify-between text-[11px] font-bold text-[#475569]">
+                  <span>Medicines in Catalog (Reference List)</span>
+                  <button
+                    type="button"
+                    onClick={() => setCatalogAutoOpen(false)}
+                    className="text-[#0F766E] hover:underline font-semibold"
+                  >
+                    Close
+                  </button>
+                </div>
+                {catalogAutoItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    onClick={() => {
+                      setCatalogAutoOpen(false);
+                      applySearchQuery(item.brandName || item.name);
+                      setViewMode("directory");
+                    }}
+                    className="w-full text-left px-3.5 py-2.5 bg-white hover:bg-[#F1F5F9] transition-colors flex items-start justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <span className="block text-xs font-bold text-[#0F172A] truncate">
+                        {item.brandName} {item.strength ? `· ${item.strength}` : ""}
+                      </span>
+                      <span className="block text-[11px] text-[#475569] truncate">
+                        {item.genericSalt}
+                        {item.manufacturer ? ` · ${item.manufacturer}` : ""}
+                      </span>
+                    </div>
+                    <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#E6F4F1] text-[#115E59] border border-[#99F6E4]">
+                      {item.source === "rxnorm"
+                        ? "RxNorm"
+                        : item.source === "openfda"
+                        ? "OpenFDA"
+                        : "Catalog"}
+                    </span>
+                  </button>
+                ))}
+                {catalogAutoLoading && (
+                  <div className="px-3.5 py-2 text-[11px] text-[#64748B]">Searching catalog...</div>
+                )}
+                {catalogAutoDisclaimer && (
+                  <div className="px-3.5 py-2 bg-[#F8FAFC] text-[10px] text-[#64748B]">
+                    {catalogAutoDisclaimer}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Smooth Quick-Filter & Sort Pills */}
@@ -775,6 +921,32 @@ export const SearchPage: React.FC = () => {
                     <span>Compare Stores {currentMedicine ? `(${currentMedicine.name})` : ""}</span>
                   </span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode("directory");
+                    setDirectoryPage(1);
+                  }}
+                  aria-pressed={viewMode === "directory"}
+                  className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold transition-colors ${
+                    viewMode === "directory"
+                      ? "text-white"
+                      : "text-ink-secondary hover:text-navy-900"
+                  }`}
+                >
+                  {viewMode === "directory" && (
+                    <motion.span
+                      layoutId="search-view-pill"
+                      transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-lg bg-[#0F766E] shadow-contact-sm"
+                    />
+                  )}
+                  <span className="relative z-10 inline-flex items-center gap-1.5">
+                    <Pill size={13} aria-hidden="true" />
+                    <span>A–Z Directory</span>
+                  </span>
+                </button>
               </div>
             </div>
 
@@ -805,7 +977,140 @@ export const SearchPage: React.FC = () => {
             />
           )}
 
-          {loadingMedicines && medicines.length === 0 ? (
+          {viewMode === "directory" ? (
+            <section aria-label="All Medicines A to Z Directory" className="space-y-4">
+              {/* A-Z Letter Bar */}
+              <div className="bg-white border border-[#E2E8F0] rounded-2xl p-3 flex items-center gap-1 overflow-x-auto">
+                {["All", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((ch) => {
+                  const active = directoryLetter === ch;
+                  return (
+                    <button
+                      key={ch}
+                      type="button"
+                      onClick={() => {
+                        setDirectoryLetter(ch);
+                        setDirectoryPage(1);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-bold shrink-0 transition-colors ${
+                        active
+                          ? "bg-[#0F766E] text-white"
+                          : "bg-[#F8FAFC] text-[#334155] border border-[#E2E8F0] hover:bg-[#E6F4F1] hover:text-[#115E59]"
+                      }`}
+                    >
+                      {ch}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="rounded-xl bg-[#EFF6FF] border border-[#BFDBFE] px-3.5 py-2.5 text-[11px] text-[#1E40AF]">
+                <strong>Active-ingredient reference only.</strong> Catalog entries do not indicate live pharmacy stock. Always verify exact formulation, strength, and dosage with a licensed pharmacist or doctor.
+              </div>
+
+              {loadingDirectory ? (
+                <CardSkeletonGrid count={4} columns="grid-cols-1 md:grid-cols-2" variant="catalog" />
+              ) : !directoryData || directoryData.items.length === 0 ? (
+                <EmptyState
+                  icon={<Pill size={24} aria-hidden="true" />}
+                  title="No Catalog Entries Found"
+                  description="Try choosing another letter or clearing your active search query."
+                />
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    {directoryData.items.map((item) => (
+                      <article
+                        key={item.id}
+                        className="bg-white border border-[#E2E8F0] rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="text-sm font-extrabold text-[#0F172A] leading-snug">
+                              {item.brandName}
+                              {item.strength ? (
+                                <span className="font-semibold text-[#475569]"> · {item.strength}</span>
+                              ) : null}
+                            </h3>
+                            <span className="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#E6F4F1] text-[#115E59] border border-[#99F6E4]">
+                              {item.source === "rxnorm"
+                                ? "RxNorm"
+                                : item.source === "openfda"
+                                ? "OpenFDA"
+                                : item.source === "dataset_import"
+                                ? "Imported"
+                                : item.source === "pharmacy_submitted"
+                                ? "Custom"
+                                : "Catalog"}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#475569]">{item.genericSalt}</p>
+                          <p className="text-[11px] text-[#64748B]">
+                            {[
+                              item.form,
+                              item.packSize,
+                              item.manufacturer,
+                              item.category,
+                              (item.mrpINR ?? 0) > 0 ? `MRP ₹${item.mrpINR}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 pt-2 border-t border-[#F1F5F9] flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              applySearchQuery(item.brandName);
+                              setFocusedMedicineId(item.id);
+                              setViewMode("stores");
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0F766E] hover:bg-[#115E59] text-white text-xs font-semibold transition-colors"
+                          >
+                            <MapPin size={12} aria-hidden="true" />
+                            Check Nearby Stock
+                          </button>
+                          <Link
+                            to={`/medicine/${encodeURIComponent(item.id)}`}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F1F5F9] hover:bg-[#E2E8F0] border border-[#CBD5E1] text-[#0F172A] text-xs font-semibold transition-colors"
+                          >
+                            Salt Alternatives
+                            <ArrowRight size={12} aria-hidden="true" />
+                          </Link>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+
+                  {/* Pagination */}
+                  <div className="flex items-center justify-between gap-2 bg-white border border-[#E2E8F0] rounded-2xl px-4 py-3 text-xs">
+                    <span className="text-[#475569] font-medium">
+                      Page <strong className="text-[#0F172A]">{directoryData.pagination.page}</strong> of{" "}
+                      <strong className="text-[#0F172A]">{directoryData.pagination.totalPages}</strong> (
+                      {directoryData.pagination.total} medicines)
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={directoryPage <= 1}
+                        onClick={() => setDirectoryPage((p) => Math.max(1, p - 1))}
+                        className="px-3 py-1.5 rounded-lg bg-[#F1F5F9] border border-[#CBD5E1] text-[#0F172A] font-semibold disabled:opacity-50"
+                      >
+                        Prev
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!directoryData.pagination.hasMore}
+                        onClick={() => setDirectoryPage((p) => p + 1)}
+                        className="px-3 py-1.5 rounded-lg bg-[#0F766E] text-white font-semibold disabled:opacity-50"
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </section>
+          ) : loadingMedicines && medicines.length === 0 ? (
             <CardSkeletonGrid
               count={4}
               columns="grid-cols-1 md:grid-cols-2"

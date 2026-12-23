@@ -2,20 +2,24 @@ import {
   AlertPreference,
   AnalyticsSummary,
   AuthResponse,
+  CatalogAutocompleteItem,
+  CatalogCategoryCount,
+  CatalogPageResponse,
   ComparisonSort,
   DataSourceKind,
   InventoryAuditLogEntry,
   MapConfigResponse,
   Medicine,
-  NotificationItem,
   Pharmacy,
   PharmacyComparisonResponse,
   PharmacyFreshnessReport,
   PharmacyStock,
   QrVerificationResult,
   Reservation,
+  ResponseMeta,
   SavedMedicineRecord,
   UserProfile,
+  NotificationItem,
 } from "../types/domain";
 
 const normalizeBase = (raw: string): string => {
@@ -402,7 +406,86 @@ export const api = {
     return apiRequest<Medicine>(`/medicines/${encodeURIComponent(id)}`, options);
   },
 
-  async createMedicine(data: Partial<Medicine>): Promise<Medicine> {
+  async autocompleteMedicines(
+    query: string,
+    limit: number = 12,
+    options?: ApiRequestOptions
+  ): Promise<{ items: CatalogAutocompleteItem[]; disclaimer: string; meta: ResponseMeta }> {
+    const qs = new URLSearchParams({ q: query, limit: String(limit) });
+    const res = await apiRequest<{
+      ok: boolean;
+      data: { query: string; items: CatalogAutocompleteItem[]; disclaimer: string };
+      meta: ResponseMeta;
+    }>(`/medicines/autocomplete?${qs.toString()}`, options);
+    return {
+      items: res.data?.items || [],
+      disclaimer: res.data?.disclaimer || "",
+      meta: res.meta,
+    };
+  },
+
+  async getCatalogMedicines(
+    params?: {
+      q?: string;
+      category?: string;
+      dosageForm?: string;
+      rxRequired?: boolean;
+      letter?: string;
+      verifiedOnly?: boolean;
+      source?: string;
+      sort?: "popular" | "name_asc" | "name_desc" | "mrp_asc";
+      page?: number;
+      limit?: number;
+      afterId?: string;
+    },
+    options?: ApiRequestOptions
+  ): Promise<CatalogPageResponse> {
+    const qs = new URLSearchParams({ envelope: "true" });
+    if (params?.q) qs.set("q", params.q);
+    if (params?.category && params.category !== "All") qs.set("category", params.category);
+    if (params?.dosageForm && params.dosageForm !== "all") qs.set("dosageForm", params.dosageForm);
+    if (params?.rxRequired !== undefined) qs.set("rxRequired", String(params.rxRequired));
+    if (params?.letter && params.letter !== "All") qs.set("letter", params.letter);
+    if (params?.verifiedOnly) qs.set("verifiedOnly", "true");
+    if (params?.source) qs.set("source", params.source);
+    if (params?.sort) qs.set("sort", params.sort);
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.limit) qs.set("limit", String(params.limit));
+    if (params?.afterId) qs.set("afterId", params.afterId);
+    const res = await apiRequest<{
+      ok: boolean;
+      data: { items: CatalogAutocompleteItem[]; pagination: CatalogPageResponse["pagination"] };
+      meta: CatalogPageResponse["meta"];
+    }>(`/medicines?${qs.toString()}`, { ...options, allowOfflineCache: true });
+    return {
+      items: res.data?.items || [],
+      pagination: res.data?.pagination,
+      meta: res.meta,
+    };
+  },
+
+  async getMedicineCategories(
+    options?: ApiRequestOptions
+  ): Promise<{ categories: CatalogCategoryCount[]; totalMedicines: number }> {
+    const res = await apiRequest<{
+      ok: boolean;
+      data: { categories: CatalogCategoryCount[]; totalMedicines: number };
+    }>("/medicines/categories", { ...options, allowOfflineCache: true });
+    return res.data || { categories: [], totalMedicines: 0 };
+  },
+
+  async lookupMedicineBarcode(
+    code: string,
+    options?: ApiRequestOptions
+  ): Promise<CatalogAutocompleteItem & { disclaimer?: string }> {
+    const res = await apiRequest<{
+      ok: boolean;
+      data: CatalogAutocompleteItem & { disclaimer?: string };
+    }>(`/medicines/barcode/${encodeURIComponent(code.trim())}`, options);
+    return res.data;
+  },
+
+  async createMedicine(data: Partial<Medicine> & { returnExisting?: boolean; rxcui?: string | null; openFdaNdc?: string | null; barcode?: string | null }): Promise<Medicine> {
     return apiRequest<Medicine>("/medicines", {
       method: "POST",
       headers: { "Idempotency-Key": generateIdempotencyKey("med") },

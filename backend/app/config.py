@@ -197,6 +197,11 @@ HEALTH_CHECK_SECRET: Optional[str] = _env_optional("HEALTH_CHECK_SECRET")
 HOLD_SWEEPER_ENABLED: bool = (not IS_VERCEL) and _env_bool("HOLD_SWEEPER_ENABLED", True)
 HOLD_SWEEPER_INTERVAL_SECONDS: int = _env_int("HOLD_SWEEPER_INTERVAL_SECONDS", 60, min_value=10, max_value=3600)
 
+# Master Medicine Catalog enrichment & caching toggles
+CATALOG_CACHE_TTL_SECONDS: int = _env_int("CATALOG_CACHE_TTL_SECONDS", 600, min_value=30, max_value=86400)
+CATALOG_EXTERNAL_ENRICH: bool = _env_bool("CATALOG_EXTERNAL_ENRICH", True)
+CATALOG_EXTERNAL_WRITE_THROUGH: bool = _env_bool("CATALOG_EXTERNAL_WRITE_THROUGH", True)
+
 # Optional Cache & Observability Config
 REDIS_URL: Optional[str] = _env_optional("REDIS_URL")
 LOG_LEVEL: str = (os.getenv("LOG_LEVEL", "INFO").strip().upper()) or "INFO"
@@ -257,5 +262,6 @@ def get_config_summary() -> Dict[str, object]:
             "s3Storage": bool(S3_ENDPOINT_URL and S3_BUCKET and S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY),
             "holdCronSecret": bool(CRON_SECRET),
             "holdSweeperEnabled": HOLD_SWEEPER_ENABLED,
+            "catalogExternalEnrich": CATALOG_EXTERNAL_ENRICH,
         },
     }

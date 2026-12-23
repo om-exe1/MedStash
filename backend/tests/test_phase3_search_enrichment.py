@@ -36,44 +36,54 @@ from app.services.provider_orchestrator import ProviderHttpError, ProviderSpec  
 
 Base.metadata.create_all(bind=engine)
 ensure_schema_updates()
-with SessionLocal() as _db:
-    seed_database(_db, include_demo=True)
-    # Add a same-salt stocked alternative for substitutes testing
-    if not _db.query(Medicine).filter(Medicine.id == "calpol-650").first():
-        _db.add(
-            Medicine(
-                id="calpol-650",
-                name="Calpol 650",
-                generic="Paracetamol",
-                form="Tablet",
-                strength="650 mg",
-                category="Pain relief",
-                prescription_required=False,
-                base_price=29.0,
-                description="Paracetamol 650 mg tablet for fever and pain.",
-                uses=["Fever reduction"],
-                dosage="As directed by doctor.",
-                side_effects=[],
-                storage="Cool dry place.",
-                popular=False,
+def _ensure_phase3_seed() -> None:
+    with SessionLocal() as _db:
+        seed_database(_db, include_demo=True)
+        # Add a same-salt stocked alternative for substitutes testing
+        if not _db.query(Medicine).filter(Medicine.id == "calpol-650").first():
+            _db.add(
+                Medicine(
+                    id="calpol-650",
+                    name="Calpol 650",
+                    generic="Paracetamol",
+                    form="Tablet",
+                    strength="650 mg",
+                    category="Pain relief",
+                    prescription_required=False,
+                    base_price=29.0,
+                    description="Paracetamol 650 mg tablet for fever and pain.",
+                    uses=["Fever reduction"],
+                    dosage="As directed by doctor.",
+                    side_effects=[],
+                    storage="Cool dry place.",
+                    popular=False,
+                )
             )
-        )
-        _db.add(
-            PharmacyStock(
-                pharmacy_id="xyz-pharmacy",
-                medicine_id="calpol-650",
-                status="Available",
-                quantity=30,
-                price=28.0,
-                last_updated="Just now",
-                inventory_verified=False,
-                inventory_verification_status="demo",
-                data_source="demo_seed",
-                update_source="demo_seed",
-                is_demo=True,
+            _db.flush()
+        if (
+            not _db.query(PharmacyStock)
+            .filter(PharmacyStock.pharmacy_id == "xyz-pharmacy", PharmacyStock.medicine_id == "calpol-650")
+            .first()
+        ):
+            _db.add(
+                PharmacyStock(
+                    pharmacy_id="xyz-pharmacy",
+                    medicine_id="calpol-650",
+                    status="Available",
+                    quantity=30,
+                    price=28.0,
+                    last_updated="Just now",
+                    inventory_verified=False,
+                    inventory_verification_status="demo",
+                    data_source="demo_seed",
+                    update_source="demo_seed",
+                    is_demo=True,
+                )
             )
-        )
-        _db.commit()
+            _db.commit()
+
+
+_ensure_phase3_seed()
 
 client = TestClient(app)
 
@@ -151,6 +161,7 @@ def test_mocked_rxnorm_and_openfda_failure_falls_back_to_local_salt_map():
 
 
 def test_substitutes_returns_stocked_same_salt_with_mandatory_disclaimer():
+    _ensure_phase3_seed()
     r = client.get("/api/medicines/dolo-650/substitutes", params={"sort": "price_asc"})
     assert r.status_code == 200
     body = r.json()

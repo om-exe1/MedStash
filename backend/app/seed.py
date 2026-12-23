@@ -4,6 +4,11 @@ from sqlalchemy.orm import Session
 from .database import Base, SessionLocal, engine, ensure_schema_updates
 from .models import Medicine, Notification, Pharmacy, PharmacyStock, Reservation, User
 from .security import hash_password
+from .services.catalog_utils import (
+    build_dedupe_key,
+    normalize_text,
+    parse_active_ingredients,
+)
 
 INITIAL_MEDICINES = [
     {
@@ -319,12 +324,61 @@ INITIAL_USERS = [
 
 
 def seed_medicines_catalog(db: Session) -> None:
-    """Ensure the baseline medicine reference catalog exists without inserting demo stores/users."""
-    if db.query(Medicine).first():
-        return
-    for med_data in INITIAL_MEDICINES:
-        db.add(Medicine(**med_data))
-    db.commit()
+    """Ensure the baseline + 64-item starter medicine reference catalog exists idempotently."""
+    from pathlib import Path
+    import json
+
+    existing_ids = {r[0] for r in db.query(Medicine.id).all()}
+    existing_keys = {r[0] for r in db.query(Medicine.dedupe_key).filter(Medicine.dedupe_key.isnot(None)).all()}
+
+    if not existing_ids:
+        for med_data in INITIAL_MEDICINES:
+            dkey = build_dedupe_key(med_data["name"], med_data.get("strength"))
+            db.add(
+                Medicine(
+                    **med_data,
+                    normalized_name=normalize_text(med_data["name"]),
+                    active_ingredients=parse_active_ingredients(med_data["generic"]),
+                    dedupe_key=dkey,
+                    source="starter_seed",
+                    verified=True,
+                    usage_count=0,
+                )
+            )
+            existing_ids.add(med_data["id"])
+            existing_keys.add(dkey)
+        db.commit()
+    else:
+        # Backfill missing Master Catalog fields on legacy rows cleanly
+        dirty = False
+        for m in db.query(Medicine).all():
+            if not m.normalized_name:
+                m.normalized_name = normalize_text(m.name)
+                dirty = True
+            if not m.active_ingredients:
+                m.active_ingredients = parse_active_ingredients(m.generic)
+                dirty = True
+            if not m.dedupe_key:
+                cand_key = build_dedupe_key(m.name, m.strength, m.pack_size, m.manufacturer)
+                if cand_key not in existing_keys:
+                    m.dedupe_key = cand_key
+                    existing_keys.add(cand_key)
+                    dirty = True
+        if dirty:
+            db.commit()
+
+    # Idempotently load curated 64-medicine starter_medicines.json (NO fake store stock added!)
+    starter_file = Path(__file__).resolve().parent / "data" / "starter_medicines.json"
+    if starter_file.exists():
+        try:
+            import sys
+            scripts_dir = str(Path(__file__).resolve().parent.parent / "scripts")
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            from seed_medicines import seed_starter_medicines  # type: ignore[import-not-found]
+            seed_starter_medicines(db, json_path=starter_file)
+        except Exception:
+            db.rollback()
 
 
 def _normalize_legacy_demo_records(db: Session, now: datetime) -> None:

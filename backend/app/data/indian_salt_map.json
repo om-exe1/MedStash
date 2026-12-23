@@ -33,7 +33,14 @@
       "genericSalt": "Pantoprazole Gastro-resistant",
       "strength": "40 mg",
       "category": "Digestive",
-      "aliases": ["pan 40", "pantocid 40", "pantocid", "pantodac", "pantop 40", "pan d", "pantoprazole"]
+      "aliases": ["pan 40", "pantocid 40", "pantocid", "pantodac", "pantop 40", "pantoprazole"]
+    },
+    {
+      "canonicalName": "Pantoprazole + Domperidone",
+      "genericSalt": "Pantoprazole (40 mg) + Domperidone (30 mg)",
+      "strength": "40 mg / 30 mg",
+      "category": "Digestive",
+      "aliases": ["pan d", "pan-d", "pantocid dsr", "pantop dsr", "rabekind dsr", "razo d"]
     },
     {
       "canonicalName": "Amoxicillin + Clavulanic Acid",

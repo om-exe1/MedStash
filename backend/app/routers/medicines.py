@@ -1,24 +1,54 @@
+from datetime import datetime, timezone
 from difflib import SequenceMatcher
 import math
-import re
-import uuid
 from typing import Any, Dict, List, Literal, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import String, cast, or_
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import String, cast, func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from ..config import SEED_DEMO_DATA
+from ..config import CATALOG_CACHE_TTL_SECONDS, SEED_DEMO_DATA
 from ..database import get_db
-from ..models import Medicine, Pharmacy, PharmacyStock, User
-from ..schemas import MedicineCreate, MedicineSchema
-from ..security import require_pharmacy_owner
+from ..models import Medicine, Pharmacy, User
+from ..schemas import (
+    ActiveIngredient,
+    ExternalIds,
+    MedicineBulkUpsertRequest,
+    MedicineCreate,
+    MedicineSchema,
+    MedicineVerifyRequest,
+)
+from ..security import require_role
+from ..services.cache import cache
+from ..services.catalog_utils import (
+    build_dedupe_key,
+    display_dosage_form,
+    normalize_category,
+    normalize_dosage_form,
+    normalize_text,
+    parse_active_ingredients,
+    slugify,
+)
+from ..services.envelope import build_meta, send_success, wants_envelope
+from ..services.medicine_catalog_service import (
+    CATALOG_SAFETY_DISCLAIMER,
+    find_catalog_substitutes,
+    local_autocomplete_matches,
+    lookup_external_catalog,
+    serialize_catalog_item,
+)
 from ..services.medicine_enrichment import (
     SUBSTITUTE_DISCLAIMER,
     enrich_medicine_query,
     normalize_query_text,
 )
+from ..services.pharmacy_helpers import lookup_barcode_with_fallback
 
 router = APIRouter(prefix="/api/medicines", tags=["Medicines"])
+
+CATEGORIES_CACHE_KEY = "catalog:categories:v1"
 
 
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -32,7 +62,7 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 def _relevance_score(med: Medicine, query_norm: str, salt_hint: Optional[str]) -> float:
     if not query_norm:
         return 1.0 if med.popular else 0.5
-    name_n = normalize_query_text(med.name)
+    name_n = med.normalized_name or normalize_query_text(med.name)
     gen_n = normalize_query_text(med.generic)
     cat_n = normalize_query_text(med.category)
     best = 0.0
@@ -92,21 +122,44 @@ def _summarize_stock(
                     nearest_km = d
     return {
         "inStockStoreCount": in_stock_stores,
+        "inStockNearbyCount": in_stock_stores,
         "lowestPrice": lowest_price,
         "nearestDistanceKm": nearest_km,
     }
 
 
 def _to_schema(m: Medicine) -> MedicineSchema:
+    norm_name = m.normalized_name or normalize_text(m.name)
+    dform = normalize_dosage_form(m.form, m.name)
+    raw_ings = m.active_ingredients if isinstance(m.active_ingredients, list) and m.active_ingredients else parse_active_ingredients(m.generic)
+    ings = [
+        ActiveIngredient(name=str(i.get("name", "")), strength=i.get("strength"))
+        for i in raw_ings
+        if isinstance(i, dict) and i.get("name")
+    ]
+    mrp = float(m.base_price) if m.base_price is not None else 0.0
     return MedicineSchema(
         id=m.id,
         name=m.name,
+        brandName=m.name,
+        normalizedName=norm_name,
         generic=m.generic,
+        genericSalt=m.generic,
+        activeIngredients=ings,
         form=m.form,
+        dosageForm=dform,
         strength=m.strength,
+        packSize=m.pack_size,
         category=m.category,
-        prescriptionRequired=m.prescription_required,
-        basePrice=m.base_price,
+        manufacturer=m.manufacturer,
+        prescriptionRequired=bool(m.prescription_required),
+        rxRequired=bool(m.prescription_required),
+        basePrice=mrp,
+        mrpINR=mrp,
+        externalIds=ExternalIds(rxcui=m.rxcui, openFdaNdc=m.open_fda_ndc, barcode=m.barcode),
+        source=m.source or "starter_seed",
+        verified=True if m.verified is None else bool(m.verified),
+        usageCount=int(m.usage_count or 0),
         description=m.description,
         uses=m.uses or [],
         dosage=m.dosage,
@@ -116,66 +169,331 @@ def _to_schema(m: Medicine) -> MedicineSchema:
     )
 
 
-@router.get("", response_model=List[MedicineSchema])
-def get_medicines(
-    q: Optional[str] = Query(None, description="Search term for name, generic, description, or uses"),
-    category: Optional[str] = Query(None, description="Filter by category"),
-    popular: Optional[bool] = Query(None, description="Filter popular medicines"),
-    db: Session = Depends(get_db),
-):
-    query = db.query(Medicine)
-    if q and q.strip():
-        search_pattern = f"%{q.strip()}%"
-        query = query.filter(
-            or_(
-                Medicine.name.ilike(search_pattern),
-                Medicine.generic.ilike(search_pattern),
-                Medicine.category.ilike(search_pattern),
-                Medicine.description.ilike(search_pattern),
-                cast(Medicine.uses, String).ilike(search_pattern),
-            )
-        )
-    if category and category != "All":
-        query = query.filter(Medicine.category == category)
-    if popular is not None:
-        query = query.filter(Medicine.popular == popular)
-
-    return [_to_schema(m) for m in query.all()]
-
-
-@router.post("", response_model=MedicineSchema, status_code=status.HTTP_201_CREATED)
-def create_medicine(
+def _create_or_upsert_medicine_row(
+    db: Session,
     data: MedicineCreate,
-    _current_user: User = Depends(require_pharmacy_owner),
-    db: Session = Depends(get_db),
-):
-    """Create a new medicine entry in the catalog (requires pharmacy owner role)."""
-    base_slug = re.sub(r"[^a-z0-9]+", "-", data.name.strip().lower()).strip("-") or "medicine"
+    *,
+    actor_role: str,
+    allow_existing_update: bool = False,
+) -> tuple[Medicine, str]:
+    """Create or upsert a catalog record. Returns (row, 'created' | 'updated' | 'duplicate')."""
+    brand = (data.brandName or data.name or "").strip()
+    salt = (data.genericSalt or data.generic or "").strip()
+    if len(brand) < 2 or len(salt) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Brand name and generic salt must each be at least 2 characters.",
+        )
+
+    strength = (data.strength or "Standard").strip() or "Standard"
+    pack_size = (data.packSize or "").strip() or None
+    manufacturer = (data.manufacturer or "").strip() or None
+    dosage_form = normalize_dosage_form(data.dosageForm or data.form, brand)
+    category = normalize_category(data.category, salt)
+    rx_flag = (
+        bool(data.rxRequired)
+        if data.rxRequired is not None
+        else (bool(data.prescriptionRequired) if data.prescriptionRequired is not None else False)
+    )
+    mrp_val = (
+        float(data.mrpINR)
+        if data.mrpINR is not None
+        else (float(data.basePrice) if data.basePrice is not None else 0.0)
+    )
+    explicit_ings = [i.model_dump() for i in data.activeIngredients] if data.activeIngredients else None
+    active_ings = parse_active_ingredients(salt, explicit_ings)
+    dedupe_key = build_dedupe_key(brand, strength, pack_size, manufacturer)
+
+    existing = db.query(Medicine).filter(Medicine.dedupe_key == dedupe_key).first()
+    if existing:
+        if allow_existing_update:
+            existing.generic = salt
+            existing.active_ingredients = active_ings
+            existing.category = category
+            existing.form = display_dosage_form(dosage_form)
+            if pack_size:
+                existing.pack_size = pack_size
+            if manufacturer:
+                existing.manufacturer = manufacturer
+            if mrp_val > 0:
+                existing.base_price = mrp_val
+            if data.barcode:
+                existing.barcode = data.barcode.strip()
+            if data.rxcui:
+                existing.rxcui = data.rxcui.strip()
+            if data.openFdaNdc:
+                existing.open_fda_ndc = data.openFdaNdc.strip()
+            if actor_role == "admin":
+                existing.verified = True
+            return existing, "updated"
+        return existing, "duplicate"
+
+    base_slug = slugify(f"{brand}-{strength}", max_len=92)
     med_slug = base_slug
     if db.query(Medicine.id).filter(Medicine.id == med_slug).first():
-        med_slug = f"{base_slug}-{uuid.uuid4().hex[:6]}"
+        med_slug = f"{base_slug[:84]}-{uuid.uuid4().hex[:6]}"
 
+    resolved_source = data.source if (actor_role == "admin" and data.source) else (
+        "admin" if actor_role == "admin" else "pharmacy_submitted"
+    )
     med = Medicine(
         id=med_slug,
-        name=data.name.strip(),
-        generic=data.generic.strip(),
-        form=data.form.strip(),
-        strength=data.strength.strip(),
-        category=data.category.strip(),
-        prescription_required=data.prescriptionRequired,
-        base_price=data.basePrice,
-        description=(data.description or "").strip() or f"{data.name.strip()} ({data.strength.strip()}) — {data.category.strip()}.",
-        uses=data.uses if data.uses else ["General therapeutic treatment"],
+        name=brand,
+        normalized_name=normalize_text(brand),
+        generic=salt,
+        active_ingredients=active_ings,
+        form=display_dosage_form(dosage_form),
+        strength=strength,
+        pack_size=pack_size,
+        category=category,
+        manufacturer=manufacturer,
+        barcode=(data.barcode or "").strip() or None,
+        rxcui=(data.rxcui or "").strip() or None,
+        open_fda_ndc=(data.openFdaNdc or "").strip() or None,
+        dedupe_key=dedupe_key,
+        source=resolved_source,
+        verified=(actor_role == "admin"),
+        usage_count=0,
+        prescription_required=rx_flag,
+        base_price=mrp_val if mrp_val > 0 else 1.0,
+        description=(data.description or "").strip() or f"{brand} ({strength}) — {salt}.",
+        uses=data.uses if data.uses else [],
         dosage=(data.dosage or "").strip() or "Take as directed by a licensed healthcare professional.",
         side_effects=data.sideEffects if data.sideEffects else [],
         storage=(data.storage or "").strip() or "Store in a cool, dry place.",
         popular=bool(data.popular),
     )
     db.add(med)
-    db.commit()
-    db.refresh(med)
-    return _to_schema(med)
+    return med, "created"
 
+
+# ---------------------------------------------------------------------------
+# 1. GET /api/medicines — Legacy array OR Paginated Master Catalog Envelope
+# ---------------------------------------------------------------------------
+
+@router.get("")
+def get_medicines(
+    request: Request,
+    q: Optional[str] = Query(None, description="Search term for name, generic, description, or uses"),
+    category: Optional[str] = Query(None, description="Filter by category"),
+    popular: Optional[bool] = Query(None, description="Filter popular medicines"),
+    dosageForm: Optional[str] = Query(None, description="Filter by dosage form (tablet, capsule, syrup, ...)"),
+    rxRequired: Optional[bool] = Query(None, description="Filter prescription-only vs OTC"),
+    letter: Optional[str] = Query(None, max_length=2, description="A-Z starting letter browse filter"),
+    verifiedOnly: Optional[bool] = Query(None, description="Filter verified catalog entries only"),
+    source: Optional[str] = Query(None, description="Filter by catalog source"),
+    sort: Optional[Literal["popular", "name_asc", "name_desc", "mrp_asc"]] = Query(None),
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=50),
+    afterId: Optional[str] = Query(None, description="Cursor ID for deep pagination"),
+    db: Session = Depends(get_db),
+):
+    """Master Medicine Catalog list. Returns legacy JSON array when no pagination/envelope flag is passed."""
+    use_envelope = (
+        wants_envelope(request)
+        or page is not None
+        or limit is not None
+        or afterId is not None
+        or dosageForm is not None
+        or rxRequired is not None
+        or letter is not None
+        or verifiedOnly is not None
+        or source is not None
+        or sort is not None
+    )
+
+    query = db.query(Medicine)
+    if q and q.strip():
+        clean_q = normalize_text(q)
+        like_pat = f"%{clean_q or q.strip()}%"
+        query = query.filter(
+            or_(
+                Medicine.normalized_name.ilike(like_pat),
+                Medicine.name.ilike(f"%{q.strip()}%"),
+                Medicine.generic.ilike(f"%{q.strip()}%"),
+                Medicine.category.ilike(f"%{q.strip()}%"),
+                Medicine.manufacturer.ilike(f"%{q.strip()}%"),
+                Medicine.description.ilike(f"%{q.strip()}%"),
+                cast(Medicine.uses, String).ilike(f"%{q.strip()}%"),
+            )
+        )
+    if category and category != "All":
+        query = query.filter(func.lower(Medicine.category) == category.strip().lower())
+    if popular is not None:
+        query = query.filter(Medicine.popular == popular)
+    if dosageForm and dosageForm.strip().lower() != "all":
+        df = normalize_dosage_form(dosageForm)
+        query = query.filter(func.lower(Medicine.form).ilike(f"%{df}%"))
+    if rxRequired is not None:
+        query = query.filter(Medicine.prescription_required == rxRequired)
+    if letter and letter.strip():
+        ch = normalize_text(letter)[:1]
+        if ch:
+            query = query.filter(or_(Medicine.normalized_name.ilike(f"{ch}%"), Medicine.name.ilike(f"{ch}%")))
+    if verifiedOnly:
+        query = query.filter(Medicine.verified == True)  # noqa: E712
+    if source and source.strip():
+        query = query.filter(Medicine.source == source.strip())
+
+    # Legacy backwards-compatible array response for existing AppContext & test_api.py
+    if not use_envelope:
+        return [_to_schema(m).model_dump() for m in query.all()]
+
+    total_known = query.count()
+    eff_limit = min(50, max(1, limit or 20))
+    eff_sort = sort or "popular"
+
+    if eff_sort == "name_asc":
+        query = query.order_by(Medicine.name.asc(), Medicine.id.asc())
+    elif eff_sort == "name_desc":
+        query = query.order_by(Medicine.name.desc(), Medicine.id.desc())
+    elif eff_sort == "mrp_asc":
+        query = query.order_by(Medicine.base_price.asc(), Medicine.name.asc())
+    else:
+        query = query.order_by(Medicine.usage_count.desc(), Medicine.popular.desc(), Medicine.name.asc())
+
+    if afterId:
+        rows = query.filter(Medicine.id > afterId).limit(eff_limit).all()
+        eff_page = 1
+    else:
+        eff_page = max(1, page or 1)
+        offset = (eff_page - 1) * eff_limit
+        rows = query.offset(offset).limit(eff_limit).all()
+
+    items = [serialize_catalog_item(m) for m in rows]
+    total_pages = max(1, math.ceil(total_known / eff_limit)) if total_known > 0 else 1
+    next_cursor = rows[-1].id if len(rows) == eff_limit else None
+
+    meta = build_meta(source="live", provider="medstash_db")
+    meta["totalKnown"] = total_known
+    return send_success(
+        {
+            "items": items,
+            "pagination": {
+                "page": eff_page,
+                "limit": eff_limit,
+                "total": total_known,
+                "totalPages": total_pages,
+                "hasMore": (eff_page * eff_limit) < total_known if not afterId else bool(next_cursor),
+                "nextCursor": next_cursor,
+            },
+        },
+        meta,
+        status_code=200,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 2. GET /api/medicines/autocomplete — Fast prefix + alias/RxNorm fallback
+# ---------------------------------------------------------------------------
+
+@router.get("/autocomplete")
+async def autocomplete_medicines(
+    q: str = Query("", max_length=120, description="Prefix, salt, or brand alias"),
+    limit: int = Query(12, ge=1, le=25),
+    includeExternal: bool = Query(True),
+    db: Session = Depends(get_db),
+):
+    """Lightweight autocomplete with Cache-Control: public, max-age=60 and RxNorm/OpenFDA fallback."""
+    clean_q = normalize_text(q)
+    items = local_autocomplete_matches(db, clean_q, limit=limit)
+    meta = build_meta(source="live", provider="medstash_db")
+    meta["totalKnown"] = len(items)
+
+    # Trigger external fallback when local matches < 3 and query has >= 3 chars
+    if includeExternal and len(clean_q) >= 3 and len(items) < 3:
+        ext = await lookup_external_catalog(clean_q, db=db, limit=max(4, limit - len(items)))
+        ext_items = ext.get("items") or []
+        seen = {str(x.get("normalizedName") or "").lower() for x in items}
+        for ei in ext_items:
+            key = str(ei.get("normalizedName") or "").lower()
+            if key and key not in seen:
+                seen.add(key)
+                items.append(ei)
+                if len(items) >= limit:
+                    break
+        if ext_items:
+            meta = ext["meta"]
+            meta["totalKnown"] = len(items)
+
+    resp = send_success(
+        {
+            "query": q,
+            "items": items[:limit],
+            "disclaimer": CATALOG_SAFETY_DISCLAIMER,
+        },
+        meta,
+        status_code=200,
+    )
+    resp.headers["Cache-Control"] = "public, max-age=60"
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# 3. GET /api/medicines/categories — Cached 10 min aggregation
+# ---------------------------------------------------------------------------
+
+@router.get("/categories")
+def get_medicine_categories(db: Session = Depends(get_db)):
+    cached = cache.get(CATEGORIES_CACHE_KEY)
+    if cached is not None:
+        meta = build_meta(source="cache", provider=f"cache:{cache.backend_name}", cached=True)
+        resp = send_success(cached, meta, status_code=200)
+        resp.headers["Cache-Control"] = "public, max-age=300"
+        return resp
+
+    rows = (
+        db.query(Medicine.category, func.count(Medicine.id).label("cnt"))
+        .group_by(Medicine.category)
+        .order_by(func.count(Medicine.id).desc(), Medicine.category.asc())
+        .all()
+    )
+    payload = {
+        "categories": [{"category": str(r[0]), "count": int(r[1])} for r in rows if r[0]],
+        "totalMedicines": sum(int(r[1]) for r in rows),
+    }
+    cache.set(CATEGORIES_CACHE_KEY, payload, ttl_seconds=CATALOG_CACHE_TTL_SECONDS)
+    resp = send_success(payload, build_meta(source="live", provider="medstash_db"), status_code=200)
+    resp.headers["Cache-Control"] = "public, max-age=300"
+    return resp
+
+
+# ---------------------------------------------------------------------------
+# 4. GET /api/medicines/barcode/{code} — DB barcode/NDC -> OpenFDA NDC -> 404
+# ---------------------------------------------------------------------------
+
+@router.get("/barcode/{code}")
+async def lookup_medicine_barcode(code: str, db: Session = Depends(get_db)):
+    clean = (code or "").strip()
+    if not clean:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Barcode cannot be empty.")
+
+    local = (
+        db.query(Medicine)
+        .filter(or_(Medicine.barcode == clean, Medicine.open_fda_ndc == clean))
+        .first()
+    )
+    if local:
+        return send_success(
+            serialize_catalog_item(local),
+            build_meta(source="live", provider="medstash_db"),
+            status_code=200,
+        )
+
+    res = await lookup_barcode_with_fallback(clean, db=db)
+    data = res.get("result") or {}
+    if not data.get("found"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No medicine found matching barcode or NDC '{clean}'.",
+        )
+    data["disclaimer"] = CATALOG_SAFETY_DISCLAIMER
+    return send_success(data, res.get("meta"), status_code=200)
+
+
+# ---------------------------------------------------------------------------
+# 5. GET /api/medicines/enrich & /search (Phase 3 + External Catalog Fallback)
+# ---------------------------------------------------------------------------
 
 @router.get("/enrich")
 async def enrich_medicine_term(
@@ -194,6 +512,7 @@ async def search_medicines(
     inStock: bool = Query(False),
     open24x7: bool = Query(False),
     verifiedOnly: bool = Query(False),
+    includeExternal: bool = Query(True),
     maxPrice: Optional[float] = Query(None, gt=0),
     lat: Optional[float] = Query(None, ge=-90, le=90),
     lng: Optional[float] = Query(None, ge=-180, le=180),
@@ -203,7 +522,7 @@ async def search_medicines(
     include_demo: Optional[bool] = Query(None),
     db: Session = Depends(get_db),
 ):
-    """Typo-tolerant, regex-safe medicine availability search paired with salt enrichment metadata."""
+    """Typo-tolerant, regex-safe medicine availability search + external RxNorm/OpenFDA fallback."""
     clean_q = normalize_query_text(q)
     enrich_res = (
         await enrich_medicine_query(clean_q, db=db)
@@ -215,15 +534,7 @@ async def search_medicines(
                 "confidence": 0.0,
                 "enrichmentSource": "none",
             },
-            "meta": {
-                "source": "live",
-                "provider": "medstash_db",
-                "fallbackUsed": False,
-                "attemptedProviders": [],
-                "cached": False,
-                "latencyMs": 0,
-                "timestamp": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
-            },
+            "meta": build_meta(source="live", provider="medstash_db"),
         }
     )
     salt_hint = (enrich_res.get("enrichment") or {}).get("genericSalt")
@@ -245,7 +556,7 @@ async def search_medicines(
         if len(clean_q) >= 2 and score < 0.72:
             continue
         if len(clean_q) == 1:
-            if clean_q not in normalize_query_text(med.name) and clean_q not in normalize_query_text(med.generic):
+            if clean_q not in (med.normalized_name or normalize_query_text(med.name)) and clean_q not in normalize_query_text(med.generic):
                 continue
 
         avail = _summarize_stock(
@@ -263,6 +574,7 @@ async def search_medicines(
 
         item = _to_schema(med).model_dump()
         item["availability"] = avail
+        item["inStockNearbyCount"] = avail["inStockStoreCount"]
         item["relevanceScore"] = score
         scored.append(item)
 
@@ -275,6 +587,14 @@ async def search_medicines(
     else:
         scored.sort(key=lambda x: (-x["relevanceScore"], -x["availability"]["inStockStoreCount"], x["name"]))
 
+    response_meta = enrich_res.get("meta")
+    external_matches: List[Dict[str, Any]] = []
+    if not scored and includeExternal and len(clean_q) >= 2 and not inStock:
+        ext = await lookup_external_catalog(clean_q, db=db, limit=min(6, limit))
+        external_matches = ext.get("items") or []
+        if external_matches:
+            response_meta = ext.get("meta")
+
     total = len(scored)
     offset = (page - 1) * limit
     page_items = scored[offset : offset + limit]
@@ -284,14 +604,102 @@ async def search_medicines(
             "query": q,
             "normalizedQuery": (enrich_res.get("enrichment") or {}).get("normalizedQuery"),
             "enrichment": enrich_res.get("enrichment"),
+            "disclaimer": CATALOG_SAFETY_DISCLAIMER,
             "page": page,
             "limit": limit,
             "total": total,
             "items": page_items,
+            "externalMatches": external_matches,
         },
-        "meta": enrich_res.get("meta"),
+        "meta": response_meta,
     }
 
+
+# ---------------------------------------------------------------------------
+# 6. Write / Admin Endpoints (RBAC Protected)
+# ---------------------------------------------------------------------------
+
+@router.post("", response_model=MedicineSchema, status_code=status.HTTP_201_CREATED)
+def create_medicine(
+    data: MedicineCreate,
+    current_user: User = Depends(require_role("pharmacy_owner", "admin")),
+    db: Session = Depends(get_db),
+):
+    """Create a medicine in the Master Catalog (pharmacy_owner or admin only; patients get 403)."""
+    med, outcome = _create_or_upsert_medicine_row(db, data, actor_role=current_user.role)
+    if outcome == "duplicate":
+        if data.returnExisting:
+            return _to_schema(med)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A matching medicine already exists in the catalog ('{med.name}').",
+        )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A matching medicine already exists in the catalog.",
+        )
+    db.refresh(med)
+    cache.delete(CATEGORIES_CACHE_KEY)
+    return _to_schema(med)
+
+
+@router.post("/bulk-upsert")
+def bulk_upsert_medicines(
+    payload: MedicineBulkUpsertRequest,
+    current_user: User = Depends(require_role("admin")),
+    db: Session = Depends(get_db),
+):
+    """Admin-only batch upsert (max 500 medicines per request)."""
+    created = 0
+    updated = 0
+    errors: List[str] = []
+    for idx, item in enumerate(payload.items):
+        try:
+            _med, outcome = _create_or_upsert_medicine_row(
+                db,
+                item,
+                actor_role=current_user.role,
+                allow_existing_update=True,
+            )
+            if outcome == "created":
+                created += 1
+            else:
+                updated += 1
+        except HTTPException as exc:
+            errors.append(f"row {idx}: {exc.detail}")
+    db.commit()
+    cache.delete(CATEGORIES_CACHE_KEY)
+    return send_success(
+        {"processed": len(payload.items), "created": created, "updated": updated, "errors": errors},
+        build_meta(source="live", provider="medstash_db"),
+        status_code=200,
+    )
+
+
+@router.patch("/{medicine_id}/verify")
+def verify_medicine(
+    medicine_id: str,
+    body: MedicineVerifyRequest,
+    _current_user: User = Depends(require_role("admin")),
+    db: Session = Depends(get_db),
+):
+    """Admin-only verification toggle for submitted or external-reference catalog entries."""
+    med = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    if not med:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Medicine not found")
+    med.verified = bool(body.verified)
+    db.commit()
+    db.refresh(med)
+    return send_success(serialize_catalog_item(med), build_meta(source="live", provider="medstash_db"))
+
+
+# ---------------------------------------------------------------------------
+# 7. Substitutes & Detail Endpoints
+# ---------------------------------------------------------------------------
 
 @router.get("/{medicine_id}/substitutes")
 def get_medicine_substitutes(
@@ -367,6 +775,7 @@ def get_medicine_substitutes(
             "genericSalt": base_med.generic,
             "disclaimer": SUBSTITUTE_DISCLAIMER,
             "substitutes": substitutes,
+            "catalogSubstitutes": find_catalog_substitutes(db, base_med, limit=10),
         },
         "meta": {
             "source": "live",
@@ -375,14 +784,18 @@ def get_medicine_substitutes(
             "attemptedProviders": [{"name": "medstash_db", "status": "ok"}],
             "cached": False,
             "latencyMs": 0,
-            "timestamp": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         },
     }
 
 
-@router.get("/{medicine_id}", response_model=MedicineSchema)
+@router.get("/{medicine_id}")
 def get_medicine_by_id(medicine_id: str, db: Session = Depends(get_db)):
+    """Return full Master Catalog record + same-salt catalog substitutes (does NOT fabricate stock)."""
     m = db.query(Medicine).filter(Medicine.id == medicine_id).first()
     if not m:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Medicine not found")
-    return _to_schema(m)
+    payload = _to_schema(m).model_dump()
+    payload["substitutes"] = find_catalog_substitutes(db, m, limit=12)
+    payload["disclaimer"] = CATALOG_SAFETY_DISCLAIMER
+    return payload

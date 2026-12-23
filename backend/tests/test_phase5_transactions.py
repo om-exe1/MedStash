@@ -211,6 +211,11 @@ def test_phase5_atomic_inventory_walkin_idempotency_idor_kpi_and_audit():
     assert mark_out.json()["status"] == "Out of stock"
 
     # 11. Barcode helper hits local DB index & falls back cleanly on missing
+    with SessionLocal() as _db:
+        dolo = _db.query(Medicine).filter(Medicine.id == "dolo-650").first()
+        assert dolo is not None
+        dolo.barcode = "8901234567890"
+        _db.commit()
     bc_hit = owner_a.get(f"/api/pharmacies/barcode/8901234567890")
     assert bc_hit.status_code == 200
     assert bc_hit.json()["data"]["medicineId"] == "dolo-650"

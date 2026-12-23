@@ -323,6 +323,7 @@ async def with_fallback(
 
         allowed, cb_state = breakers.allow_request(provider.name)
         if not allowed:
+            first_configured_seen = True
             attempted.append({"name": provider.name, "status": "skipped", "error": f"circuit_{cb_state}"})
             logger.info("Skipping provider %s (circuit=%s)", provider.name, cb_state)
             continue

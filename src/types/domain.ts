@@ -25,12 +25,82 @@ export interface MapConfigResponse {
   defaultCenter: { lat: number; lng: number };
 }
 
+export type CatalogSource =
+  | "dataset_import"
+  | "starter_seed"
+  | "rxnorm"
+  | "openfda"
+  | "pharmacy_submitted"
+  | "admin";
+
+export interface ActiveIngredient {
+  name: string;
+  strength?: string | null;
+}
+
+export interface ExternalIds {
+  rxcui?: string | null;
+  openFdaNdc?: string | null;
+  barcode?: string | null;
+}
+
+export interface CatalogAutocompleteItem {
+  id: string;
+  _id?: string;
+  name: string;
+  brandName: string;
+  normalizedName: string;
+  generic: string;
+  genericSalt: string;
+  dosageForm: string;
+  form: string;
+  strength: string;
+  packSize?: string | null;
+  category: string;
+  manufacturer?: string | null;
+  mrpINR?: number | null;
+  basePrice: number;
+  rxRequired: boolean;
+  prescriptionRequired: boolean;
+  rxcui?: string | null;
+  openFdaNdc?: string | null;
+  source: CatalogSource | string;
+  verified: boolean;
+  usageCount?: number;
+}
+
+export interface CatalogPagination {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
+export interface CatalogPageResponse {
+  items: CatalogAutocompleteItem[];
+  pagination: CatalogPagination;
+  meta: ResponseMeta & { totalKnown?: number };
+}
+
+export interface CatalogCategoryCount {
+  category: string;
+  count: number;
+}
+
 export interface Medicine {
   id: string;
   name: string;
+  brandName?: string;
+  normalizedName?: string;
   generic: string;
+  genericSalt?: string;
+  activeIngredients?: ActiveIngredient[];
   form: "Tablet" | "Capsule" | "Gel" | "Syrup" | "Inhaler" | "Injection" | string;
+  dosageForm?: string;
   strength: string;
+  packSize?: string | null;
   category:
     | "Pain relief"
     | "Antibiotic"
@@ -47,14 +117,23 @@ export interface Medicine {
     | "Respiratory"
     | "Nutritional"
     | string;
+  manufacturer?: string | null;
   prescriptionRequired: boolean;
+  rxRequired?: boolean;
   basePrice: number;
+  mrpINR?: number | null;
+  externalIds?: ExternalIds;
+  source?: CatalogSource | string;
+  verified?: boolean;
+  usageCount?: number;
   description: string;
   uses: string[];
   dosage: string;
   sideEffects: string[];
   storage: string;
   popular?: boolean;
+  substitutes?: CatalogAutocompleteItem[];
+  disclaimer?: string;
 }
 
 export interface PharmacyStock {

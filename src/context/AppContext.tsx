@@ -41,7 +41,14 @@ interface AppContextType {
   storageBackend: string | null;
   apiError: string | null;
   refreshData: () => Promise<void>;
-  addMedicine: (data: Partial<Medicine>) => Promise<Medicine>;
+  addMedicine: (
+    data: Partial<Medicine> & {
+      returnExisting?: boolean;
+      rxcui?: string | null;
+      openFdaNdc?: string | null;
+      barcode?: string | null;
+    }
+  ) => Promise<Medicine>;
   verifyCode: (code: string) => Promise<Reservation | null>;
   pharmacies: Pharmacy[];
   reservations: Reservation[];
@@ -931,10 +938,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const isMedicineSaved = (medicineId: string) => savedMedicineIds.includes(medicineId);
 
-  const addMedicine = async (data: Partial<Medicine>): Promise<Medicine> => {
+  const addMedicine = async (
+    data: Partial<Medicine> & {
+      returnExisting?: boolean;
+      rxcui?: string | null;
+      openFdaNdc?: string | null;
+      barcode?: string | null;
+    }
+  ): Promise<Medicine> => {
     try {
       const created = await api.createMedicine(data);
-      setMedicinesList((prev) => [created, ...prev]);
+      setMedicinesList((prev) =>
+        prev.some((m) => m.id === created.id)
+          ? prev.map((m) => (m.id === created.id ? created : m))
+          : [created, ...prev]
+      );
       addToast("Medicine Added", `${created.name} added to catalog.`, "success");
       return created;
     } catch (err) {

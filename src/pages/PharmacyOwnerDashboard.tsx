@@ -27,7 +27,12 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { API_CONFIG, api, isAbortError } from "../services/api";
-import { InventoryAuditLogEntry, QrVerificationResult, Reservation } from "../types/domain";
+import {
+  CatalogAutocompleteItem,
+  InventoryAuditLogEntry,
+  QrVerificationResult,
+  Reservation,
+} from "../types/domain";
 import {
   Badge,
   FreshnessBadge,
@@ -245,6 +250,14 @@ export const PharmacyOwnerDashboard: React.FC = () => {
     "Pain relief" | "Antibiotic" | "Allergy" | "Cold & flu" | "Digestive"
   >("Pain relief");
   const [customMedRx, setCustomMedRx] = useState<boolean>(false);
+  const [customMedForm, setCustomMedForm] = useState<string>("tablet");
+  const [customMedPackSize, setCustomMedPackSize] = useState<string>("");
+  const [customMedManufacturer, setCustomMedManufacturer] = useState<string>("");
+  const [catalogQuery, setCatalogQuery] = useState<string>("");
+  const [catalogSuggestions, setCatalogSuggestions] = useState<CatalogAutocompleteItem[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState<boolean>(false);
+  const [catalogDropdownOpen, setCatalogDropdownOpen] = useState<boolean>(false);
+  const [selectedCatalogItem, setSelectedCatalogItem] = useState<CatalogAutocompleteItem | null>(null);
   const [addQuantity, setAddQuantity] = useState<number>(25);
   const [addPrice, setAddPrice] = useState<number>(40);
   const [addStatus, setAddStatus] = useState<"Available" | "Low stock">("Available");
@@ -457,6 +470,43 @@ export const PharmacyOwnerDashboard: React.FC = () => {
     return () => controller.abort();
   }, [activeTab, pharmacy?.id, auditMedicineFilter, auditSourceFilter]);
 
+  // Must stay ABOVE all early returns (Rules of Hooks).
+  // Debounced (260ms) Master Medicine Catalog autocomplete with AbortController.
+  useEffect(() => {
+    if (!isAddModalOpen || modalMode !== "directory") {
+      return;
+    }
+    const q = catalogQuery.trim();
+    if (!q) {
+      setCatalogSuggestions([]);
+      setCatalogLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setCatalogLoading(true);
+      try {
+        const res = await api.autocompleteMedicines(q, 10, { signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setCatalogSuggestions(res.items);
+          setCatalogDropdownOpen(true);
+        }
+      } catch (err) {
+        if (!isAbortError(err) && !controller.signal.aborted) {
+          setCatalogSuggestions([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setCatalogLoading(false);
+        }
+      }
+    }, 260);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [catalogQuery, isAddModalOpen, modalMode]);
+
   if (pharmaciesError && !pharmacy) {
     return (
       <main className="max-w-3xl mx-auto px-4 py-12">
@@ -598,28 +648,85 @@ export const PharmacyOwnerDashboard: React.FC = () => {
     }
   };
 
+  const applyCatalogSuggestion = (item: CatalogAutocompleteItem) => {
+    setSelectedCatalogItem(item);
+    setCatalogQuery(item.brandName || item.name);
+    setCustomMedName(item.brandName || item.name);
+    setCustomMedGeneric(item.genericSalt || item.generic);
+    setCustomMedStrength(item.strength || "Standard");
+    setCustomMedForm(item.dosageForm || "tablet");
+    setCustomMedPackSize(item.packSize || "");
+    setCustomMedManufacturer(item.manufacturer || "");
+    setCustomMedRx(Boolean(item.rxRequired ?? item.prescriptionRequired));
+    const suggestedMrp = item.mrpINR ?? item.basePrice;
+    if (suggestedMrp && suggestedMrp > 0) {
+      setAddPrice(suggestedMrp);
+    }
+    // External (rxnorm/openfda/alias) items may not exist yet as local catalog PKs
+    if (!item.id.startsWith("rxnorm-") && !item.id.startsWith("openfda-") && !item.id.startsWith("alias-")) {
+      setSelectedMedToAdd(item.id);
+    } else {
+      setSelectedMedToAdd("");
+    }
+    setCatalogDropdownOpen(false);
+  };
+
   const handleAddMedicineSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       if (modalMode === "directory") {
-        if (!selectedMedToAdd) return;
-        await addMedicineToPharmacy(pharmacy.id, selectedMedToAdd, {
+        let targetMedId = selectedMedToAdd;
+        if (!targetMedId && selectedCatalogItem) {
+          const created = await addMedicine({
+            name: selectedCatalogItem.brandName || selectedCatalogItem.name,
+            brandName: selectedCatalogItem.brandName || selectedCatalogItem.name,
+            generic: selectedCatalogItem.genericSalt || selectedCatalogItem.generic,
+            genericSalt: selectedCatalogItem.genericSalt || selectedCatalogItem.generic,
+            strength: selectedCatalogItem.strength || "Standard",
+            category: selectedCatalogItem.category || "Other",
+            form: selectedCatalogItem.form || "Tablet",
+            dosageForm: selectedCatalogItem.dosageForm || "tablet",
+            packSize: selectedCatalogItem.packSize || undefined,
+            manufacturer: selectedCatalogItem.manufacturer || undefined,
+            basePrice: addPrice,
+            mrpINR: selectedCatalogItem.mrpINR ?? addPrice,
+            prescriptionRequired: Boolean(selectedCatalogItem.rxRequired),
+            rxRequired: Boolean(selectedCatalogItem.rxRequired),
+            rxcui: selectedCatalogItem.rxcui || undefined,
+            openFdaNdc: selectedCatalogItem.openFdaNdc || undefined,
+            returnExisting: true,
+          });
+          targetMedId = created.id;
+        }
+        if (!targetMedId) return;
+        await addMedicineToPharmacy(pharmacy.id, targetMedId, {
           price: addPrice,
           quantity: addQuantity,
           status: addStatus,
         });
         setIsAddModalOpen(false);
         setSelectedMedToAdd("");
+        setSelectedCatalogItem(null);
+        setCatalogQuery("");
+        setCatalogSuggestions([]);
       } else {
         if (!customMedName.trim() || !customMedGeneric.trim()) return;
         const created = await addMedicine({
           name: customMedName.trim(),
+          brandName: customMedName.trim(),
           generic: customMedGeneric.trim(),
+          genericSalt: customMedGeneric.trim(),
           strength: customMedStrength,
           category: customMedCategory,
-          form: "Tablet",
+          form: customMedForm.charAt(0).toUpperCase() + customMedForm.slice(1),
+          dosageForm: customMedForm,
+          packSize: customMedPackSize.trim() || undefined,
+          manufacturer: customMedManufacturer.trim() || undefined,
           basePrice: addPrice,
+          mrpINR: addPrice,
           prescriptionRequired: customMedRx,
+          rxRequired: customMedRx,
+          returnExisting: true,
         });
         await addMedicineToPharmacy(pharmacy.id, created.id, {
           price: addPrice,
@@ -629,6 +736,8 @@ export const PharmacyOwnerDashboard: React.FC = () => {
         setIsAddModalOpen(false);
         setCustomMedName("");
         setCustomMedGeneric("");
+        setCustomMedPackSize("");
+        setCustomMedManufacturer("");
       }
     } catch {
       // Toast handled by AppContext
@@ -1834,28 +1943,168 @@ export const PharmacyOwnerDashboard: React.FC = () => {
               <form onSubmit={handleAddMedicineSubmit} className="space-y-4 flex-1 flex flex-col justify-between">
                 <div className="space-y-4">
                   {modalMode === "directory" ? (
-                    <div>
-                      <label htmlFor="select-directory-med" className="med-label">
-                        Select Medicine from Catalog
-                      </label>
-                      <select
-                        id="select-directory-med"
-                        required={modalMode === "directory"}
-                        value={selectedMedToAdd}
-                        onChange={(e) => {
-                          setSelectedMedToAdd(e.target.value);
-                          const found = medicines.find((m) => m.id === e.target.value);
-                          if (found) setAddPrice(found.basePrice);
-                        }}
-                        className="med-select"
-                      >
-                        <option value="">-- Choose a medicine --</option>
-                        {medicines.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name} ({m.generic}, {m.strength})
-                          </option>
-                        ))}
-                      </select>
+                    <div className="space-y-3">
+                      <div className="relative">
+                        <label htmlFor="catalog-autocomplete-input" className="med-label">
+                          Search Master Medicine Catalog (brand, salt, or typo)
+                        </label>
+                        <div className="relative">
+                          <Search
+                            size={14}
+                            className="absolute left-3 top-1/2 -translate-y-1/2 text-[#64748B] pointer-events-none"
+                            aria-hidden="true"
+                          />
+                          <input
+                            id="catalog-autocomplete-input"
+                            type="text"
+                            autoComplete="off"
+                            placeholder="Type e.g. Dolo, Pan-D, Paracetmol..."
+                            value={catalogQuery}
+                            onFocus={() => {
+                              if (catalogSuggestions.length > 0) setCatalogDropdownOpen(true);
+                            }}
+                            onChange={(e) => {
+                              setCatalogQuery(e.target.value);
+                              setSelectedCatalogItem(null);
+                              setSelectedMedToAdd("");
+                            }}
+                            className="med-input pl-9 pr-9 bg-white text-[#0F172A] border-[#CBD5E1]"
+                          />
+                          {catalogLoading && (
+                            <Loader2
+                              size={14}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-[#0F766E] animate-spin"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </div>
+
+                        {catalogDropdownOpen && catalogQuery.trim().length > 0 && (
+                          <div
+                            role="listbox"
+                            aria-label="Catalog medicine suggestions"
+                            className="absolute left-0 right-0 mt-1.5 z-50 max-h-64 overflow-y-auto rounded-2xl bg-white border border-[#CBD5E1] shadow-xl divide-y divide-[#E2E8F0]"
+                          >
+                            {catalogSuggestions.length === 0 && !catalogLoading ? (
+                              <div className="p-3.5 text-xs text-[#475569] space-y-2">
+                                <p>No catalog match found for &ldquo;{catalogQuery.trim()}&rdquo;.</p>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCustomMedName(catalogQuery.trim());
+                                    setModalMode("new");
+                                    setCatalogDropdownOpen(false);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F766E] hover:bg-[#115E59] text-white font-semibold"
+                                >
+                                  <Plus size={12} aria-hidden="true" />
+                                  Add as Custom Medicine
+                                </button>
+                              </div>
+                            ) : (
+                              catalogSuggestions.map((item) => {
+                                const sourceLabel =
+                                  item.source === "rxnorm"
+                                    ? "RxNorm"
+                                    : item.source === "openfda"
+                                    ? "OpenFDA"
+                                    : item.source === "pharmacy_submitted"
+                                    ? "Custom"
+                                    : "Catalog";
+                                return (
+                                  <button
+                                    key={item.id}
+                                    type="button"
+                                    role="option"
+                                    onClick={() => applyCatalogSuggestion(item)}
+                                    className="w-full text-left px-3.5 py-2.5 bg-white hover:bg-[#F1F5F9] transition-colors flex items-start justify-between gap-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <span className="block text-xs font-bold text-[#0F172A] truncate">
+                                        {item.brandName}
+                                        {item.strength ? (
+                                          <span className="font-semibold text-[#475569]"> · {item.strength}</span>
+                                        ) : null}
+                                      </span>
+                                      <span className="block text-[11px] text-[#475569] truncate">
+                                        {item.genericSalt}
+                                        {item.packSize ? ` · ${item.packSize}` : ""}
+                                        {item.manufacturer ? ` · ${item.manufacturer}` : ""}
+                                      </span>
+                                    </div>
+                                    <span
+                                      className={`shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                                        item.source === "rxnorm" || item.source === "openfda"
+                                          ? "bg-[#EFF6FF] text-[#1E40AF] border-[#BFDBFE]"
+                                          : "bg-[#E6F4F1] text-[#115E59] border-[#99F6E4]"
+                                      }`}
+                                    >
+                                      {sourceLabel}
+                                    </span>
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {selectedCatalogItem && (
+                        <div className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 text-xs space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <strong className="text-[#0F172A] truncate">{selectedCatalogItem.brandName}</strong>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#E6F4F1] text-[#115E59] border border-[#99F6E4]">
+                              {selectedCatalogItem.source === "rxnorm"
+                                ? "RxNorm"
+                                : selectedCatalogItem.source === "openfda"
+                                ? "OpenFDA"
+                                : "Catalog"}
+                            </span>
+                          </div>
+                          <p className="text-[#475569]">
+                            {selectedCatalogItem.genericSalt} · {selectedCatalogItem.form} · {selectedCatalogItem.category}
+                          </p>
+                          {(selectedCatalogItem.packSize || selectedCatalogItem.manufacturer || (selectedCatalogItem.mrpINR ?? 0) > 0) && (
+                            <p className="text-[11px] text-[#64748B]">
+                              {[
+                                selectedCatalogItem.packSize,
+                                selectedCatalogItem.manufacturer,
+                                (selectedCatalogItem.mrpINR ?? 0) > 0 ? `MRP ₹${selectedCatalogItem.mrpINR}` : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <div>
+                        <label htmlFor="select-directory-med" className="med-label">
+                          Or Quick-Select from Synced List
+                        </label>
+                        <select
+                          id="select-directory-med"
+                          value={selectedMedToAdd}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            setSelectedMedToAdd(id);
+                            const found = medicines.find((m) => m.id === id);
+                            if (found) {
+                              setCatalogQuery(found.name);
+                              setAddPrice(found.basePrice || 1);
+                              setSelectedCatalogItem(null);
+                            }
+                          }}
+                          className="med-select bg-white text-[#0F172A]"
+                        >
+                          <option value="">-- Choose a medicine --</option>
+                          {medicines.map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.name} ({m.generic}, {m.strength})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
                   ) : (
                     <div className="space-y-3">
@@ -1995,7 +2244,11 @@ export const PharmacyOwnerDashboard: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={modalMode === "directory" ? !selectedMedToAdd : !customMedName.trim()}
+                    disabled={
+                      modalMode === "directory"
+                        ? !selectedMedToAdd && !selectedCatalogItem
+                        : !customMedName.trim()
+                    }
                     className="btn-teal flex-1"
                   >
                     {modalMode === "directory" ? "Add to Store Inventory" : "Create & Add to Store"}

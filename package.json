@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "backend": "cd backend && .venv\\Scripts\\python run.py",
+    "seed:medicines": "backend\\.venv\\Scripts\\python backend\\scripts\\seed_medicines.py",
+    "import:medicines": "backend\\.venv\\Scripts\\python backend\\scripts\\import_medicines.py",
     "build": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit && vite build",
     "preview": "vite preview"
   },

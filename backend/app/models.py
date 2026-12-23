@@ -23,15 +23,31 @@ def utc_now() -> datetime:
 
 
 class Medicine(Base):
+    """Master medicine catalog reference record (NO live pharmacy stock counts)."""
+
     __tablename__ = "medicines"
+    __table_args__ = (
+        Index("ix_medicines_usage_desc", "usage_count"),
+        Index("ix_medicines_norm_cat", "normalized_name", "category"),
+    )
 
     id = Column(String, primary_key=True, index=True)
     name = Column(String, nullable=False, index=True)
+    normalized_name = Column(String, nullable=True, index=True)
     generic = Column(String, nullable=False, index=True)
+    active_ingredients = Column(JSON, default=list)  # [{"name": "Paracetamol", "strength": "650 mg"}]
     form = Column(String, nullable=False)
     strength = Column(String, nullable=False, index=True)
+    pack_size = Column(String, nullable=True)
     category = Column(String, nullable=False, index=True)
+    manufacturer = Column(String, nullable=True, index=True)
     barcode = Column(String, nullable=True, index=True)
+    rxcui = Column(String, nullable=True, index=True)
+    open_fda_ndc = Column(String, nullable=True, index=True)
+    dedupe_key = Column(String, nullable=True, unique=True, index=True)
+    source = Column(String, default="starter_seed", nullable=False, index=True)
+    verified = Column(Boolean, default=True, nullable=False)
+    usage_count = Column(Integer, default=0, nullable=False)
     prescription_required = Column(Boolean, default=False)
     base_price = Column(Float, nullable=False)
     description = Column(Text, nullable=False)

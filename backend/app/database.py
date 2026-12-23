@@ -35,8 +35,36 @@ def get_db():
 
 
 def ensure_schema_updates() -> None:
-    """Apply idempotent column additions and clean legacy synthetic/fabricated records on SQLite."""
+    """Apply idempotent column additions across SQLite and PostgreSQL, plus legacy SQLite cleanup."""
     if not is_sqlite:
+        # Idempotent PostgreSQL column/index additions for existing live Supabase/Render DBs
+        pg_statements = [
+            "ALTER TABLE medicines ADD COLUMN IF NOT EXISTS normalized_name VARCHAR",
+            "ALTER TABLE medicines ADD COLUMN IF NOT EXISTS active_ingredients JSON DEFAULT '[]'::json",
+            "ALTER TABLE medicines ADD COLUMN IF NOT EXISTS pack_size VARCHAR",
+            "ALTER TABLE medicines ADD COLUMN IF NOT EXISTS manufacturer VARCHAR",
+            "ALTER TABLE medicines ADD COLUMN IF NOT EXISTS rxcui VARCHAR",
+            "ALTER TABLE medicines ADD COLUMN IF NOT EXISTS open_fda_ndc VARCHAR",
+            "ALTER TABLE medicines ADD COLUMN IF NOT EXISTS dedupe_key VARCHAR",
+            "ALTER TABLE medicines ADD COLUMN IF NOT EXISTS source VARCHAR NOT NULL DEFAULT 'starter_seed'",
+            "ALTER TABLE medicines ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT TRUE",
+            "ALTER TABLE medicines ADD COLUMN IF NOT EXISTS usage_count INTEGER NOT NULL DEFAULT 0",
+            "CREATE INDEX IF NOT EXISTS ix_medicines_normalized_name ON medicines (normalized_name)",
+            "CREATE INDEX IF NOT EXISTS ix_medicines_manufacturer ON medicines (manufacturer)",
+            "CREATE INDEX IF NOT EXISTS ix_medicines_rxcui ON medicines (rxcui)",
+            "CREATE INDEX IF NOT EXISTS ix_medicines_open_fda_ndc ON medicines (open_fda_ndc)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_medicines_dedupe_key ON medicines (dedupe_key)",
+            "CREATE INDEX IF NOT EXISTS ix_medicines_source ON medicines (source)",
+            "CREATE INDEX IF NOT EXISTS ix_medicines_usage_desc ON medicines (usage_count)",
+            "CREATE INDEX IF NOT EXISTS ix_medicines_norm_cat ON medicines (normalized_name, category)",
+        ]
+        try:
+            with engine.begin() as conn:
+                for stmt in pg_statements:
+                    conn.execute(text(stmt))
+        except Exception:
+            # Least-privilege app roles without ALTER TABLE privilege continue cleanly if migrations ran separately
+            pass
         return
 
     with engine.begin() as conn:
@@ -59,8 +87,36 @@ def ensure_schema_updates() -> None:
         if med_cols:
             if "barcode" not in med_cols:
                 conn.execute(text("ALTER TABLE medicines ADD COLUMN barcode TEXT"))
-                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_medicines_barcode ON medicines (barcode)"))
+            if "normalized_name" not in med_cols:
+                conn.execute(text("ALTER TABLE medicines ADD COLUMN normalized_name TEXT"))
+            if "active_ingredients" not in med_cols:
+                conn.execute(text("ALTER TABLE medicines ADD COLUMN active_ingredients TEXT DEFAULT '[]'"))
+            if "pack_size" not in med_cols:
+                conn.execute(text("ALTER TABLE medicines ADD COLUMN pack_size TEXT"))
+            if "manufacturer" not in med_cols:
+                conn.execute(text("ALTER TABLE medicines ADD COLUMN manufacturer TEXT"))
+            if "rxcui" not in med_cols:
+                conn.execute(text("ALTER TABLE medicines ADD COLUMN rxcui TEXT"))
+            if "open_fda_ndc" not in med_cols:
+                conn.execute(text("ALTER TABLE medicines ADD COLUMN open_fda_ndc TEXT"))
+            if "dedupe_key" not in med_cols:
+                conn.execute(text("ALTER TABLE medicines ADD COLUMN dedupe_key TEXT"))
+            if "source" not in med_cols:
+                conn.execute(text("ALTER TABLE medicines ADD COLUMN source TEXT NOT NULL DEFAULT 'starter_seed'"))
+            if "verified" not in med_cols:
+                conn.execute(text("ALTER TABLE medicines ADD COLUMN verified BOOLEAN NOT NULL DEFAULT 1"))
+            if "usage_count" not in med_cols:
+                conn.execute(text("ALTER TABLE medicines ADD COLUMN usage_count INTEGER NOT NULL DEFAULT 0"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_medicines_barcode ON medicines (barcode)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_medicines_strength ON medicines (strength)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_medicines_normalized_name ON medicines (normalized_name)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_medicines_manufacturer ON medicines (manufacturer)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_medicines_rxcui ON medicines (rxcui)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_medicines_open_fda_ndc ON medicines (open_fda_ndc)"))
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_medicines_dedupe_key ON medicines (dedupe_key)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_medicines_source ON medicines (source)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_medicines_usage_desc ON medicines (usage_count)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_medicines_norm_cat ON medicines (normalized_name, category)"))
 
         res_cols = existing_columns("reservations")
         if res_cols:

@@ -1107,6 +1107,7 @@ def update_pharmacy_stock(
             version=1,
         )
         db.add(stock)
+        med.usage_count = int(med.usage_count or 0) + 1
         action_code = "ADD_MEDICINE"
     else:
         if update_data.expectedVersion is not None and int(stock.version or 1) != update_data.expectedVersion:

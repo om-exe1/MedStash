@@ -167,15 +167,49 @@ class InventoryAuditLogSchema(CamelModel):
     createdAt: str
 
 
+CatalogSource = Literal[
+    "dataset_import",
+    "starter_seed",
+    "rxnorm",
+    "openfda",
+    "pharmacy_submitted",
+    "admin",
+]
+
+
+class ActiveIngredient(CamelModel):
+    name: str
+    strength: Optional[str] = None
+
+
+class ExternalIds(CamelModel):
+    rxcui: Optional[str] = None
+    openFdaNdc: Optional[str] = None
+    barcode: Optional[str] = None
+
+
 class MedicineSchema(CamelModel):
     id: str
     name: str
+    brandName: Optional[str] = None
+    normalizedName: Optional[str] = None
     generic: str
+    genericSalt: Optional[str] = None
+    activeIngredients: List[ActiveIngredient] = []
     form: str
+    dosageForm: Optional[str] = None
     strength: str
+    packSize: Optional[str] = None
     category: str
+    manufacturer: Optional[str] = None
     prescriptionRequired: bool = Field(alias="prescriptionRequired")
+    rxRequired: Optional[bool] = None
     basePrice: float = Field(alias="basePrice")
+    mrpINR: Optional[float] = None
+    externalIds: Optional[ExternalIds] = None
+    source: str = "starter_seed"
+    verified: bool = True
+    usageCount: int = 0
     description: str
     uses: List[str] = []
     dosage: str
@@ -185,19 +219,40 @@ class MedicineSchema(CamelModel):
 
 
 class MedicineCreate(CamelModel):
-    name: str = Field(..., min_length=2, max_length=120)
-    generic: str = Field(..., min_length=2, max_length=160)
-    form: str = Field(default="Tablet", min_length=2, max_length=40)
-    strength: str = Field(default="500 mg", min_length=1, max_length=60)
-    category: str = Field(default="Pain relief", min_length=2, max_length=60)
-    prescriptionRequired: bool = Field(alias="prescriptionRequired", default=False)
-    basePrice: float = Field(alias="basePrice", default=30.0, gt=0, le=1000000)
+    name: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    brandName: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    generic: Optional[str] = Field(default=None, min_length=2, max_length=240)
+    genericSalt: Optional[str] = Field(default=None, min_length=2, max_length=240)
+    activeIngredients: List[ActiveIngredient] = []
+    form: Optional[str] = Field(default=None, min_length=2, max_length=40)
+    dosageForm: Optional[str] = Field(default=None, min_length=2, max_length=40)
+    strength: str = Field(default="", max_length=80)
+    packSize: Optional[str] = Field(default=None, max_length=80)
+    category: str = Field(default="Other", min_length=2, max_length=60)
+    manufacturer: Optional[str] = Field(default=None, max_length=160)
+    barcode: Optional[str] = Field(default=None, max_length=80)
+    rxcui: Optional[str] = Field(default=None, max_length=40)
+    openFdaNdc: Optional[str] = Field(default=None, max_length=40)
+    prescriptionRequired: Optional[bool] = Field(alias="prescriptionRequired", default=None)
+    rxRequired: Optional[bool] = None
+    basePrice: Optional[float] = Field(alias="basePrice", default=None, ge=0, le=1000000)
+    mrpINR: Optional[float] = Field(default=None, ge=0, le=1000000)
     description: Optional[str] = ""
     uses: List[str] = []
     dosage: Optional[str] = ""
     sideEffects: List[str] = Field(alias="sideEffects", default=[])
     storage: Optional[str] = "Store below 25°C in a dry place."
     popular: Optional[bool] = False
+    source: Optional[CatalogSource] = None
+    returnExisting: Optional[bool] = False
+
+
+class MedicineVerifyRequest(BaseModel):
+    verified: bool = True
+
+
+class MedicineBulkUpsertRequest(BaseModel):
+    items: List[MedicineCreate] = Field(..., min_length=1, max_length=500)
 
 
 class PharmacyCreate(CamelModel):

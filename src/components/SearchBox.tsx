@@ -9,6 +9,8 @@ interface SearchBoxProps {
   defaultValue?: string;
   placeholder?: string;
   onSearchSubmit?: (query: string) => void;
+  onQueryChange?: (query: string) => void;
+  hideInternalDropdown?: boolean;
 }
 
 export const SearchBox: React.FC<SearchBoxProps> = ({
@@ -16,6 +18,8 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
   defaultValue = "",
   placeholder = "Search medicine (e.g. Dolo 650), salt, or symptom...",
   onSearchSubmit,
+  onQueryChange,
+  hideInternalDropdown = false,
 }) => {
   const [query, setQuery] = useState(defaultValue);
   const [isOpen, setIsOpen] = useState(false);
@@ -123,10 +127,13 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
+              onQueryChange?.(e.target.value);
               setSelectedIndex(-1);
-              setIsOpen(true);
+              if (!hideInternalDropdown) setIsOpen(true);
             }}
-            onFocus={() => setIsOpen(true)}
+            onFocus={() => {
+              if (!hideInternalDropdown) setIsOpen(true);
+            }}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             autoComplete="off"
@@ -169,7 +176,7 @@ export const SearchBox: React.FC<SearchBoxProps> = ({
       </search>
 
       {/* Auto-suggest dropdown */}
-      {isOpen && (
+      {!hideInternalDropdown && isOpen && (
         <div
           id={listboxId}
           role="listbox"

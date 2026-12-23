@@ -1301,7 +1301,7 @@ def test_sqlite_to_postgres_migration_utility_preserves_all_data(client):
     assert normalize_db_url("postgres://user:secret@db.internal:5432/medstash") == "postgresql+psycopg://user:secret@db.internal:5432/medstash"
     assert normalize_db_url("postgresql://user:secret@db.internal:5432/medstash") == "postgresql+psycopg://user:secret@db.internal:5432/medstash"
 
-    source_url = f"sqlite:///{os.environ['MEDSTASH_DB_PATH']}"
+    source_url = engine.url.render_as_string(hide_password=False)
     target_path = os.path.join(_TEST_TMP_DIR, "migrated_target.db")
     target_url = f"sqlite:///{target_path}"
 
