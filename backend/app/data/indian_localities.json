@@ -1,0 +1,182 @@
+{
+  "version": "1.0.0",
+  "description": "Built-in Indian city and locality centroid fallback table for offline/failover geocoding.",
+  "localities": [
+    {
+      "name": "Muradnagar",
+      "aliases": ["muradnagar", "murad nagar", "muradnagar ghaziabad", "muradnagar up"],
+      "city": "Ghaziabad",
+      "state": "Uttar Pradesh",
+      "lat": 28.7848,
+      "lng": 77.5036
+    },
+    {
+      "name": "Modinagar",
+      "aliases": ["modinagar", "modi nagar", "modinagar ghaziabad"],
+      "city": "Ghaziabad",
+      "state": "Uttar Pradesh",
+      "lat": 28.8318,
+      "lng": 77.5818
+    },
+    {
+      "name": "Ghaziabad",
+      "aliases": ["ghaziabad", "gzb", "indirapuram", "vaishali ghaziabad"],
+      "city": "Ghaziabad",
+      "state": "Uttar Pradesh",
+      "lat": 28.6692,
+      "lng": 77.4538
+    },
+    {
+      "name": "Indiranagar",
+      "aliases": ["indiranagar", "indira nagar", "indiranagar bengaluru", "indiranagar bangalore", "100 feet road indiranagar"],
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "lat": 12.9784,
+      "lng": 77.6408
+    },
+    {
+      "name": "Koramangala",
+      "aliases": ["koramangala", "koramangala bengaluru", "koramangala bangalore"],
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "lat": 12.9352,
+      "lng": 77.6245
+    },
+    {
+      "name": "Whitefield",
+      "aliases": ["whitefield", "whitefield bengaluru", "whitefield bangalore"],
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "lat": 12.9698,
+      "lng": 77.7500
+    },
+    {
+      "name": "HSR Layout",
+      "aliases": ["hsr layout", "hsr", "hsr bengaluru"],
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "lat": 12.9121,
+      "lng": 77.6446
+    },
+    {
+      "name": "Jayanagar",
+      "aliases": ["jayanagar", "jayanagar bengaluru"],
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "lat": 12.9308,
+      "lng": 77.5838
+    },
+    {
+      "name": "Bengaluru",
+      "aliases": ["bengaluru", "bangalore", "blr"],
+      "city": "Bengaluru",
+      "state": "Karnataka",
+      "lat": 12.9716,
+      "lng": 77.5946
+    },
+    {
+      "name": "New Delhi",
+      "aliases": ["new delhi", "delhi", "ncr", "connaught place", "cp delhi"],
+      "city": "New Delhi",
+      "state": "Delhi",
+      "lat": 28.6139,
+      "lng": 77.2090
+    },
+    {
+      "name": "Noida",
+      "aliases": ["noida", "sector 18 noida", "greater noida"],
+      "city": "Noida",
+      "state": "Uttar Pradesh",
+      "lat": 28.5355,
+      "lng": 77.3910
+    },
+    {
+      "name": "Gurugram",
+      "aliases": ["gurugram", "gurgaon", "dlf cyber city"],
+      "city": "Gurugram",
+      "state": "Haryana",
+      "lat": 28.4595,
+      "lng": 77.0266
+    },
+    {
+      "name": "Meerut",
+      "aliases": ["meerut", "meerut city"],
+      "city": "Meerut",
+      "state": "Uttar Pradesh",
+      "lat": 28.9845,
+      "lng": 77.7064
+    },
+    {
+      "name": "Mumbai",
+      "aliases": ["mumbai", "bombay", "bandra", "andheri"],
+      "city": "Mumbai",
+      "state": "Maharashtra",
+      "lat": 19.0760,
+      "lng": 72.8777
+    },
+    {
+      "name": "Pune",
+      "aliases": ["pune", "kothrud", "hinjewadi"],
+      "city": "Pune",
+      "state": "Maharashtra",
+      "lat": 18.5204,
+      "lng": 73.8567
+    },
+    {
+      "name": "Hyderabad",
+      "aliases": ["hyderabad", "secunderabad", "banjara hills", "hitech city"],
+      "city": "Hyderabad",
+      "state": "Telangana",
+      "lat": 17.3850,
+      "lng": 78.4867
+    },
+    {
+      "name": "Chennai",
+      "aliases": ["chennai", "madras", "adyar", "t nagar"],
+      "city": "Chennai",
+      "state": "Tamil Nadu",
+      "lat": 13.0827,
+      "lng": 80.2707
+    },
+    {
+      "name": "Kolkata",
+      "aliases": ["kolkata", "calcutta", "salt lake kolkata"],
+      "city": "Kolkata",
+      "state": "West Bengal",
+      "lat": 22.5726,
+      "lng": 88.3639
+    },
+    {
+      "name": "Jaipur",
+      "aliases": ["jaipur", "malviya nagar jaipur"],
+      "city": "Jaipur",
+      "state": "Rajasthan",
+      "lat": 26.9124,
+      "lng": 75.7873
+    },
+    {
+      "name": "Lucknow",
+      "aliases": ["lucknow", "gomti nagar", "hazratganj"],
+      "city": "Lucknow",
+      "state": "Uttar Pradesh",
+      "lat": 26.8467,
+      "lng": 80.9462
+    },
+    {
+      "name": "Ahmedabad",
+      "aliases": ["ahmedabad", "navrangpura"],
+      "city": "Ahmedabad",
+      "state": "Gujarat",
+      "lat": 23.0225,
+      "lng": 72.5714
+    },
+    {
+      "name": "Chandigarh",
+      "aliases": ["chandigarh", "sector 17 chandigarh"],
+      "city": "Chandigarh",
+      "state": "Chandigarh",
+      "lat": 30.7333,
+      "lng": 76.7794
+    }
+  ]
+}

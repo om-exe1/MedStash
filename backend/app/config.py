@@ -134,6 +134,23 @@ LOCATIONIQ_API_KEY: Optional[str] = _env_optional("LOCATIONIQ_API_KEY")
 OPENCAGE_API_KEY: Optional[str] = _env_optional("OPENCAGE_API_KEY")
 GEOAPIFY_API_KEY: Optional[str] = _env_optional("GEOAPIFY_API_KEY")
 MAPBOX_ACCESS_TOKEN: Optional[str] = _env_optional("MAPBOX_ACCESS_TOKEN")
+MAPBOX_PUBLIC_TOKEN: Optional[str] = _env_optional("MAPBOX_PUBLIC_TOKEN")
+MAPBOX_STYLE_URL: str = (
+    os.getenv("MAPBOX_STYLE_URL", "mapbox://styles/mapbox/light-v11").strip()
+    or "mapbox://styles/mapbox/light-v11"
+)
+OPENROUTESERVICE_API_KEY: Optional[str] = _env_optional("OPENROUTESERVICE_API_KEY")
+OSRM_BASE_URL: str = (
+    os.getenv("OSRM_BASE_URL", "https://router.project-osrm.org").strip().rstrip("/")
+    or "https://router.project-osrm.org"
+)
+PHOTON_BASE_URL: str = (
+    os.getenv("PHOTON_BASE_URL", "https://photon.komoot.io").strip().rstrip("/")
+    or "https://photon.komoot.io"
+)
+ENABLE_EXTERNAL_ROUTING: bool = _env_bool("ENABLE_EXTERNAL_ROUTING", True)
+ALLOW_DEMO_SEED_FALLBACK: bool = (not IS_PRODUCTION) and _env_bool("ALLOW_DEMO_SEED_FALLBACK", SEED_DEMO_DATA)
+MIN_NEARBY_THRESHOLD: int = _env_int("MIN_NEARBY_THRESHOLD", 3, min_value=1, max_value=25)
 FOURSQUARE_API_KEY: Optional[str] = _env_optional("FOURSQUARE_API_KEY")
 GOOGLE_PLACES_API_KEY: Optional[str] = _env_optional("GOOGLE_PLACES_API_KEY")
 OPENFDA_API_KEY: Optional[str] = _env_optional("OPENFDA_API_KEY")
@@ -199,6 +216,10 @@ def get_config_summary() -> Dict[str, object]:
             "opencage": bool(OPENCAGE_API_KEY),
             "geoapify": bool(GEOAPIFY_API_KEY),
             "mapbox": bool(MAPBOX_ACCESS_TOKEN),
+            "mapboxPublic": bool(MAPBOX_PUBLIC_TOKEN),
+            "openRouteService": bool(OPENROUTESERVICE_API_KEY),
+            "externalRoutingEnabled": ENABLE_EXTERNAL_ROUTING,
+            "allowDemoSeedFallback": ALLOW_DEMO_SEED_FALLBACK,
             "foursquare": bool(FOURSQUARE_API_KEY),
             "googlePlaces": bool(GOOGLE_PLACES_API_KEY),
             "openfda": bool(OPENFDA_API_KEY),

@@ -109,6 +109,7 @@ def ensure_schema_updates() -> None:
 
         pharm_cols = existing_columns("pharmacies")
         if pharm_cols:
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_pharmacies_lat_lng ON pharmacies (lat, lng)"))
             if "rating_source" not in pharm_cols:
                 conn.execute(text("ALTER TABLE pharmacies ADD COLUMN rating_source TEXT"))
             if "verification_status" not in pharm_cols:

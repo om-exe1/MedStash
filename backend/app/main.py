@@ -16,7 +16,7 @@ from .config import (
 )
 from .database import Base, SessionLocal, engine, ensure_schema_updates
 from .middleware import SecurityAndTelemetryMiddleware
-from .routers import alerts, analytics, auth, medicines, notifications, pharmacies, reservations
+from .routers import alerts, analytics, auth, geo, medicines, notifications, pharmacies, reservations
 from .security import StructuredHTTPException
 from .seed import seed_database
 from .services.cache import cache
@@ -99,6 +99,8 @@ app.include_router(auth.router)
 app.include_router(notifications.router)
 app.include_router(analytics.router)
 app.include_router(alerts.router)
+app.include_router(geo.geo_router)
+app.include_router(geo.map_router)
 
 
 @app.get("/", tags=["Health"])

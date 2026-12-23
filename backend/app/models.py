@@ -46,6 +46,9 @@ class Medicine(Base):
 
 class Pharmacy(Base):
     __tablename__ = "pharmacies"
+    __table_args__ = (
+        Index("ix_pharmacies_lat_lng", "lat", "lng"),
+    )
 
     id = Column(String, primary_key=True, index=True)
     name = Column(String, nullable=False, index=True)

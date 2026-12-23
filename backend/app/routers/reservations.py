@@ -347,6 +347,12 @@ def create_reservation(
         if existing_res:
             return _to_schema(existing_res)
 
+    if data.pharmacyId.startswith(("osm-", "geoapify-", "mapbox-")):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Counter holds are not available for unverified external map pharmacies.",
+        )
+
     pharmacy = db.query(Pharmacy).filter(Pharmacy.id == data.pharmacyId).first()
     if not pharmacy:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pharmacy not found")

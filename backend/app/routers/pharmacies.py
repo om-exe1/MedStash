@@ -1,12 +1,11 @@
 import math
-import urllib.parse
+import re
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
-import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from typing import Any, Dict, List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.orm import Session, joinedload
 
-from ..config import SEED_DEMO_DATA
+from ..config import ALLOW_DEMO_SEED_FALLBACK, MIN_NEARBY_THRESHOLD, SEED_DEMO_DATA
 from ..database import get_db
 from ..models import InventoryAuditLog, Medicine, Pharmacy, PharmacyStock, User
 from ..schemas import (
@@ -23,25 +22,29 @@ from ..schemas import (
 )
 from ..security import require_pharmacy_owner
 from .alerts import dispatch_stock_availability_alerts
+from ..services.envelope import attach_meta_headers, build_meta, send_success, wants_envelope
 from ..services.freshness import (
     compute_stock_freshness,
     format_update_source_label,
     record_inventory_change,
+)
+from ..services.geospatial import (
+    fetch_external_nearby_pharmacies,
+    geocode_forward,
+    haversine_km,
+    is_valid_coord,
+    to_geojson_point,
 )
 
 router = APIRouter(prefix="/api/pharmacies", tags=["Pharmacies"])
 
 
 def haversine(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    earth_radius_km = 6371.0
-    dlat = math.radians(lat2 - lat1)
-    dlon = math.radians(lon2 - lon1)
-    a = (
-        math.sin(dlat / 2) ** 2
-        + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2) ** 2
-    )
-    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-    return round(earth_radius_km * c, 2)
+    return haversine_km(lat1, lon1, lat2, lon2)
+
+
+def _slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (text or "").strip().lower()).strip("-")
 
 
 def _derive_stock_status(quantity: Optional[int], requested_status: Optional[str]) -> str:
@@ -88,196 +91,87 @@ def _build_pharmacy_schema(
     dist = pharmacy.distance
     dist_text = pharmacy.distance_text
 
-    if user_lat is not None and user_lng is not None and pharmacy.lat is not None and pharmacy.lng is not None:
+    if (
+        user_lat is not None
+        and user_lng is not None
+        and is_valid_coord(user_lat, user_lng, allow_null_island=True)
+        and is_valid_coord(pharmacy.lat, pharmacy.lng)
+    ):
         dist = haversine(user_lat, user_lng, pharmacy.lat, pharmacy.lng)
         dist_text = f"{dist} km away"
 
+    is_demo = bool(pharmacy.is_demo)
     return PharmacySchema(
         id=pharmacy.id,
         name=pharmacy.name,
         address=pharmacy.address,
         area=pharmacy.area,
         distance=dist,
+        distanceKm=dist,
         distanceText=dist_text,
         rating=pharmacy.rating,
         reviewsCount=pharmacy.reviews_count,
         ratingSource=pharmacy.rating_source,
         verified=bool(pharmacy.verified and pharmacy.verification_status == "verified"),
-        verificationStatus=pharmacy.verification_status or ("demo" if pharmacy.is_demo else "unverified"),
+        verificationStatus=pharmacy.verification_status or ("demo" if is_demo else "unverified"),
         inventoryVerified=has_verified_inventory,
+        stockVerified=has_verified_inventory,
+        holdsEnabled=True,
         openStatus=pharmacy.open_status,
         phone=pharmacy.phone,
         coordinates=Coordinates(x=pharmacy.coord_x, y=pharmacy.coord_y),
         lat=pharmacy.lat,
         lng=pharmacy.lng,
-        dataSource=pharmacy.data_source or ("demo_seed" if pharmacy.is_demo else "pharmacy_portal"),
-        isDemo=bool(pharmacy.is_demo),
+        geo=to_geojson_point(pharmacy.lat, pharmacy.lng),
+        dataSource=pharmacy.data_source or ("demo_seed" if is_demo else "pharmacy_portal"),
+        source="demo_seed" if is_demo else "live",
+        isDemo=is_demo,
         lastUpdatedAt=pharmacy.last_updated_at.isoformat() if pharmacy.last_updated_at else None,
         inventory=inventory_dict,
     )
 
 
 async def _fetch_osm_pharmacies(lat: float, lng: float, radius_km: float) -> List[PharmacySchema]:
-    """Query genuine OpenStreetMap pharmacy POIs read-only without inventing missing attributes or stock."""
-    headers = {"User-Agent": "MedStash-Health-App/1.1 (contact: support@medstash.local)"}
-    results: List[PharmacySchema] = []
-    seen_ids: set[str] = set()
+    """Query external pharmacies (Overpass -> Geoapify -> Mapbox) read-only with 20-min grid cache.
 
-    # Skip external HTTP calls for ocean null-island coordinates (0, 0)
-    if abs(lat) < 0.01 and abs(lng) < 0.01:
-        return []
-
-    radius_meters = min(int(radius_km * 1000), 50000)
-    overpass_query = f"""
-    [out:json][timeout:5];
-    (
-      node["amenity"="pharmacy"](around:{radius_meters},{lat},{lng});
-      way["amenity"="pharmacy"](around:{radius_meters},{lat},{lng});
-    );
-    out center 25;
+    Never fabricates inventory or enables counter holds on external unverified stores.
     """
-
-    try:
-        async with httpx.AsyncClient(timeout=4.5) as client:
-            resp = await client.post("https://overpass-api.de/api/interpreter", data={"data": overpass_query}, headers=headers)
-            if resp.status_code == 200:
-                for elem in resp.json().get("elements", []):
-                    p_lat = elem.get("lat") or elem.get("center", {}).get("lat")
-                    p_lon = elem.get("lon") or elem.get("center", {}).get("lon")
-                    if p_lat is None or p_lon is None:
-                        continue
-                    dist = haversine(lat, lng, float(p_lat), float(p_lon))
-                    if dist > radius_km:
-                        continue
-
-                    tags = elem.get("tags", {})
-                    osm_id = f"osm-{elem.get('type', 'node')}-{elem.get('id')}"
-                    if osm_id in seen_ids:
-                        continue
-                    seen_ids.add(osm_id)
-
-                    name = (tags.get("name") or tags.get("brand") or "").strip() or "Unnamed Pharmacy (OpenStreetMap)"
-                    addr_parts = [
-                        tags.get("addr:housenumber"),
-                        tags.get("addr:street"),
-                        tags.get("addr:suburb") or tags.get("addr:neighbourhood"),
-                        tags.get("addr:city") or tags.get("addr:town") or tags.get("addr:village"),
-                        tags.get("addr:postcode"),
-                    ]
-                    clean_addr = ", ".join(part.strip() for part in addr_parts if isinstance(part, str) and part.strip())
-                    area = (
-                        tags.get("addr:suburb")
-                        or tags.get("addr:neighbourhood")
-                        or tags.get("addr:city")
-                        or tags.get("addr:town")
-                        or tags.get("addr:village")
-                        or "Area unavailable"
-                    )
-                    phone = (tags.get("phone") or tags.get("contact:phone") or "").strip() or None
-                    opening = (tags.get("opening_hours") or "").strip() or None
-
-                    results.append(
-                        PharmacySchema(
-                            id=osm_id,
-                            name=name,
-                            address=clean_addr or "Address unavailable (OpenStreetMap)",
-                            area=area,
-                            distance=dist,
-                            distanceText=f"{dist} km away",
-                            rating=None,
-                            reviewsCount=None,
-                            ratingSource=None,
-                            verified=False,
-                            verificationStatus="unverified",
-                            inventoryVerified=False,
-                            openStatus=opening,
-                            phone=phone,
-                            coordinates=Coordinates(x=50.0, y=50.0),
-                            lat=float(p_lat),
-                            lng=float(p_lon),
-                            dataSource="openstreetmap",
-                            isDemo=False,
-                            lastUpdatedAt=None,
-                            inventory={},
-                        )
-                    )
-    except Exception:
-        pass
-
-    if results:
-        return results
-
-    # Fallback read-only search via Nominatim if Overpass returned nothing
-    delta_lat = radius_km / 111.0
-    cos_lat = max(0.1, math.cos(math.radians(lat)))
-    delta_lon = radius_km / (111.0 * cos_lat)
-    viewbox = f"{(lng - delta_lon):.5f},{(lat - delta_lat):.5f},{(lng + delta_lon):.5f},{(lat + delta_lat):.5f}"
-    try:
-        async with httpx.AsyncClient(timeout=4.0) as client:
-            nom_resp = await client.get(
-                f"https://nominatim.openstreetmap.org/search?format=json&q=pharmacy&viewbox={viewbox}&bounded=1&addressdetails=1&extratags=1&limit=20",
-                headers=headers,
+    if not is_valid_coord(lat, lng):
+        return []
+    res = await fetch_external_nearby_pharmacies(lat, lng, radius_km)
+    schemas: List[PharmacySchema] = []
+    for raw in res.get("stores", []):
+        schemas.append(
+            PharmacySchema(
+                id=raw["id"],
+                name=raw["name"],
+                address=raw["address"],
+                area=raw["area"],
+                distance=raw.get("distance"),
+                distanceKm=raw.get("distanceKm"),
+                distanceText=raw.get("distanceText"),
+                rating=None,
+                reviewsCount=None,
+                ratingSource=None,
+                verified=False,
+                verificationStatus="unverified",
+                inventoryVerified=False,
+                stockVerified=False,
+                holdsEnabled=False,
+                openStatus=raw.get("openStatus"),
+                phone=raw.get("phone"),
+                coordinates=Coordinates(x=50.0, y=50.0),
+                lat=raw.get("lat"),
+                lng=raw.get("lng"),
+                geo=raw.get("geo") or to_geojson_point(raw.get("lat"), raw.get("lng")),
+                dataSource=raw.get("dataSource", "openstreetmap"),
+                source="osm_unverified",
+                isDemo=False,
+                lastUpdatedAt=None,
+                inventory={},
             )
-            if nom_resp.status_code == 200:
-                for item in nom_resp.json():
-                    p_lat = item.get("lat")
-                    p_lon = item.get("lon")
-                    if p_lat is None or p_lon is None:
-                        continue
-                    dist = haversine(lat, lng, float(p_lat), float(p_lon))
-                    if dist > radius_km:
-                        continue
-                    osm_id = f"osm-{item.get('osm_type', 'node')}-{item.get('osm_id')}"
-                    if osm_id in seen_ids:
-                        continue
-                    seen_ids.add(osm_id)
-
-                    addr = item.get("address") or {}
-                    extratags = item.get("extratags") or {}
-                    raw_name = (item.get("name") or "").strip()
-                    name = raw_name if raw_name else "Unnamed Pharmacy (OpenStreetMap)"
-                    area = (
-                        addr.get("suburb")
-                        or addr.get("neighbourhood")
-                        or addr.get("city")
-                        or addr.get("town")
-                        or addr.get("village")
-                        or "Area unavailable"
-                    )
-                    display_parts = [p.strip() for p in (item.get("display_name") or "").split(",") if p.strip()]
-                    address = ", ".join(display_parts[:4]) if display_parts else "Address unavailable (OpenStreetMap)"
-                    phone = (extratags.get("phone") or extratags.get("contact:phone") or "").strip() or None
-                    opening = (extratags.get("opening_hours") or "").strip() or None
-
-                    results.append(
-                        PharmacySchema(
-                            id=osm_id,
-                            name=name,
-                            address=address,
-                            area=area,
-                            distance=dist,
-                            distanceText=f"{dist} km away",
-                            rating=None,
-                            reviewsCount=None,
-                            ratingSource=None,
-                            verified=False,
-                            verificationStatus="unverified",
-                            inventoryVerified=False,
-                            openStatus=opening,
-                            phone=phone,
-                            coordinates=Coordinates(x=50.0, y=50.0),
-                            lat=float(p_lat),
-                            lng=float(p_lon),
-                            dataSource="openstreetmap",
-                            isDemo=False,
-                            lastUpdatedAt=None,
-                            inventory={},
-                        )
-                    )
-    except Exception:
-        pass
-
-    return results
+        )
+    return schemas
 
 
 @router.get("", response_model=List[PharmacySchema])
@@ -301,15 +195,31 @@ def get_pharmacies(
 
 @router.get("/nearby", response_model=List[PharmacySchema])
 async def get_nearby_pharmacies(
+    request: Request,
+    response: Response,
     lat: float = Query(..., ge=-90, le=90, description="User latitude"),
     lng: float = Query(..., ge=-180, le=180, description="User longitude"),
-    radius: float = Query(5.0, gt=0, le=100, description="Search radius in km"),
-    include_osm: bool = Query(True, description="Include genuine read-only OpenStreetMap pharmacy locations"),
+    radius: float = Query(5.0, gt=0, le=100, description="Search radius in km (legacy alias)"),
+    radiusKm: Optional[float] = Query(None, gt=0, le=100, description="Search radius in km"),
+    open24x7: bool = Query(False, description="Filter to 24x7 open pharmacies"),
+    verified: bool = Query(False, description="Filter to verified partner pharmacies only"),
+    medicine: Optional[str] = Query(None, description="Optional medicine ID/name filter (DB partner stores only)"),
+    include_osm: bool = Query(True, description="Include read-only Overpass/Geoapify/Mapbox pharmacy POIs"),
     include_demo: Optional[bool] = Query(None, description="Include demo seed pharmacies"),
     db: Session = Depends(get_db),
 ):
-    """Return registered/demo DB pharmacies plus optional read-only OpenStreetMap POIs within radius."""
+    """Multi-tier nearby discovery: DB partner stores -> Overpass/Geoapify/Mapbox -> explicit demo fallback."""
+    if not (math.isfinite(lat) and math.isfinite(lng)):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Coordinates must be finite numbers.")
+    if not is_valid_coord(lat, lng):
+        empty_meta = build_meta(source="live", provider="coord_guard", attempted_providers=[])
+        attach_meta_headers(response, empty_meta)
+        return send_success([], empty_meta) if wants_envelope(request) else []
+
+    eff_radius = radiusKm if radiusKm is not None else radius
     show_demo = SEED_DEMO_DATA if include_demo is None else include_demo
+    med_filter = (medicine or "").strip().lower()
+
     query = (
         db.query(Pharmacy)
         .options(joinedload(Pharmacy.stock_items))
@@ -318,26 +228,102 @@ async def get_nearby_pharmacies(
     if not show_demo:
         query = query.filter(Pharmacy.is_demo == False)  # noqa: E712
 
+    all_db_pharmacies = query.all()
     results: List[PharmacySchema] = []
     db_coords: List[tuple[float, float]] = []
-    for p in query.all():
-        dist = haversine(lat, lng, p.lat, p.lng)
-        if dist <= radius:
-            results.append(_build_pharmacy_schema(p, lat, lng))
-            db_coords.append((p.lat, p.lng))
+    real_in_radius = 0
 
-    if include_osm:
-        osm_stores = await _fetch_osm_pharmacies(lat, lng, radius)
-        for osm in osm_stores:
-            # Avoid duplicating an existing registered store at the exact same location
-            duplicate = any(
-                haversine(osm.lat or 0.0, osm.lng or 0.0, d_lat, d_lng) < 0.03
-                for d_lat, d_lng in db_coords
+    for p in all_db_pharmacies:
+        if not is_valid_coord(p.lat, p.lng):
+            continue
+        dist = haversine(lat, lng, p.lat, p.lng)
+        if dist > eff_radius:
+            continue
+        schema = _build_pharmacy_schema(p, lat, lng)
+        if verified and (not schema.verified or schema.isDemo):
+            continue
+        if open24x7 and (not schema.openStatus or "24" not in schema.openStatus):
+            continue
+        if med_filter:
+            has_med = any(
+                (mid.lower() == med_filter or med_filter in mid.lower())
+                and st.status not in ("Out of stock", "Unknown")
+                and (st.quantity or 0) > 0
+                for mid, st in schema.inventory.items()
             )
-            if not duplicate:
-                results.append(osm)
+            if not has_med:
+                continue
+        results.append(schema)
+        db_coords.append((p.lat, p.lng))
+        if not schema.isDemo:
+            real_in_radius += 1
+
+    fallback_used = False
+    resolved_source = "live" if real_in_radius > 0 else ("demo_seed" if results else "fallback_api")
+    resolved_provider = "medstash_db" if results else "none"
+    attempted: List[Dict[str, Any]] = [{"name": "medstash_db", "status": "ok"}]
+
+    # Source 2: External discovery only when DB stores in radius fall below threshold (and no medicine/verified-only filter)
+    if include_osm and not verified and not med_filter and len(results) < MIN_NEARBY_THRESHOLD:
+        osm_stores = await _fetch_osm_pharmacies(lat, lng, eff_radius)
+        attempted.append({"name": "external_osm_chain", "status": "ok" if osm_stores else "error"})
+        for osm in osm_stores:
+            if open24x7 and (not osm.openStatus or "24" not in osm.openStatus):
+                continue
+            # Ensure unverified external records NEVER enable holds or claim verified stock
+            osm.source = "osm_unverified"
+            osm.holdsEnabled = False
+            osm.stockVerified = False
+            osm.verified = False
+            if osm.lat is not None and osm.lng is not None:
+                duplicate = any(
+                    haversine(osm.lat, osm.lng, d_lat, d_lng) < 0.03
+                    for d_lat, d_lng in db_coords
+                )
+                if not duplicate:
+                    osm.distanceKm = osm.distance
+                    results.append(osm)
+                    if not results or resolved_provider == "none":
+                        resolved_provider = osm.dataSource or "openstreetmap"
+        if osm_stores and real_in_radius == 0:
+            fallback_used = True
+            resolved_source = "fallback_api"
+            resolved_provider = osm_stores[0].dataSource or "openstreetmap"
+
+    # Source 4: Explicit dev/demo fallback ONLY when zero real & external stores found, reporting honest distanceKm
+    if not results and ALLOW_DEMO_SEED_FALLBACK and include_demo is not False and not verified:
+        demo_stores = [p for p in all_db_pharmacies if p.is_demo and is_valid_coord(p.lat, p.lng)]
+        for dp in demo_stores:
+            schema = _build_pharmacy_schema(dp, lat, lng)
+            schema.source = "demo_seed"
+            if open24x7 and (not schema.openStatus or "24" not in schema.openStatus):
+                continue
+            if med_filter:
+                has_med = any(
+                    (mid.lower() == med_filter or med_filter in mid.lower())
+                    and st.status not in ("Out of stock", "Unknown")
+                    and (st.quantity or 0) > 0
+                    for mid, st in schema.inventory.items()
+                )
+                if not has_med:
+                    continue
+            results.append(schema)
+        if results:
+            fallback_used = True
+            resolved_source = "demo_seed"
+            resolved_provider = "demo_seed_fallback"
+            attempted.append({"name": "demo_seed_fallback", "status": "ok"})
 
     results.sort(key=lambda x: x.distance if x.distance is not None else float("inf"))
+    meta = build_meta(
+        source=resolved_source,
+        provider=resolved_provider,
+        fallback_used=fallback_used,
+        attempted_providers=attempted,
+    )
+    attach_meta_headers(response, meta)
+    if wants_envelope(request):
+        return send_success([r.model_dump() for r in results], meta)
     return results
 
 
@@ -538,13 +524,15 @@ def compare_pharmacies_for_medicine(
 
 @router.get("/search-area", response_model=List[PharmacySchema])
 async def search_area_pharmacies(
+    request: Request,
+    response: Response,
     q: str = Query(..., min_length=1, description="Locality, address, or city to search"),
     radius: float = Query(10.0, gt=0, le=100, description="Radius in km"),
     include_osm: bool = Query(True, description="Include genuine read-only OpenStreetMap pharmacy locations"),
     include_demo: Optional[bool] = Query(None, description="Include demo seed pharmacies"),
     db: Session = Depends(get_db),
 ):
-    """Read-only search for pharmacies matching area text or geocoded coordinates."""
+    """Read-only search for pharmacies matching area text or multi-API geocoded coordinates."""
     clean_q = q.strip()
     show_demo = SEED_DEMO_DATA if include_demo is None else include_demo
     query = (
@@ -563,28 +551,23 @@ async def search_area_pharmacies(
     if matched:
         return [_build_pharmacy_schema(p) for p in matched]
 
-    headers = {"User-Agent": "MedStash-Health-App/1.1 (contact: support@medstash.local)"}
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            geo_resp = await client.get(
-                f"https://nominatim.openstreetmap.org/search?format=json&q={urllib.parse.quote(clean_q)}&limit=1",
-                headers=headers,
-            )
-            if geo_resp.status_code == 200:
-                items = geo_resp.json()
-                if items:
-                    t_lat = float(items[0]["lat"])
-                    t_lon = float(items[0]["lon"])
-                    return await get_nearby_pharmacies(
-                        lat=t_lat,
-                        lng=t_lon,
-                        radius=radius,
-                        include_osm=include_osm,
-                        include_demo=include_demo,
-                        db=db,
-                    )
-    except Exception:
-        pass
+    geo = await geocode_forward(clean_q, db=db)
+    hit = geo.get("result")
+    if hit and is_valid_coord(hit.get("lat"), hit.get("lng")):
+        return await get_nearby_pharmacies(
+            request=request,
+            response=response,
+            lat=float(hit["lat"]),
+            lng=float(hit["lng"]),
+            radius=radius,
+            radiusKm=radius,
+            open24x7=False,
+            verified=False,
+            medicine=None,
+            include_osm=include_osm,
+            include_demo=include_demo,
+            db=db,
+        )
 
     return []
 
@@ -721,12 +704,20 @@ def get_pharmacy_by_id(
     lng: Optional[float] = Query(None, ge=-180, le=180),
     db: Session = Depends(get_db),
 ):
+    """Public Store Listing by ID or slugified store name (strictly safe public fields only)."""
     p = (
         db.query(Pharmacy)
         .options(joinedload(Pharmacy.stock_items))
         .filter(Pharmacy.id == pharmacy_id)
         .first()
     )
+    if not p:
+        target_slug = _slugify(pharmacy_id)
+        if target_slug:
+            for candidate in db.query(Pharmacy).options(joinedload(Pharmacy.stock_items)).all():
+                if _slugify(candidate.id) == target_slug or _slugify(candidate.name) == target_slug:
+                    p = candidate
+                    break
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pharmacy not found")
     return _build_pharmacy_schema(p, lat, lng)

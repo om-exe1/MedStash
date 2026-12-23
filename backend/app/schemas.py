@@ -1,4 +1,4 @@
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -185,6 +185,7 @@ class PharmacySchema(CamelModel):
     address: str
     area: str
     distance: Optional[float] = None
+    distanceKm: Optional[float] = Field(alias="distanceKm", default=None)
     distanceText: Optional[str] = Field(alias="distanceText", default=None)
     rating: Optional[float] = None
     reviewsCount: Optional[int] = Field(alias="reviewsCount", default=None)
@@ -192,12 +193,16 @@ class PharmacySchema(CamelModel):
     verified: bool = False
     verificationStatus: VerificationStatus = Field(alias="verificationStatus", default="unverified")
     inventoryVerified: bool = Field(alias="inventoryVerified", default=False)
+    stockVerified: bool = Field(alias="stockVerified", default=False)
+    holdsEnabled: bool = Field(alias="holdsEnabled", default=True)
     openStatus: Optional[str] = Field(alias="openStatus", default=None)
     phone: Optional[str] = None
     coordinates: Coordinates
     lat: Optional[float] = None
     lng: Optional[float] = None
+    geo: Optional[Dict[str, Any]] = None
     dataSource: str = Field(alias="dataSource", default="pharmacy_portal")
+    source: Optional[str] = None
     isDemo: bool = Field(alias="isDemo", default=False)
     lastUpdatedAt: Optional[str] = Field(alias="lastUpdatedAt", default=None)
     inventory: Dict[str, PharmacyStockSchema] = {}
