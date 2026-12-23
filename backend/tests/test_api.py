@@ -12,6 +12,7 @@ os.environ["MEDSTASH_DB_PATH"] = os.path.join(_TEST_TMP_DIR, "test_medstash.db")
 os.environ["ENVIRONMENT"] = "development"
 os.environ["SEED_DEMO_DATA"] = "true"
 os.environ["ENABLE_DEMO_LOGIN"] = "true"
+os.environ["RATE_LIMIT_ENABLED"] = "false"
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:

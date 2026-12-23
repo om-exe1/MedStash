@@ -1,11 +1,57 @@
 import os
+import re
 import tempfile
 import warnings
-from typing import List
+from typing import Dict, List, Optional
 from dotenv import load_dotenv
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 load_dotenv(os.path.join(BACKEND_DIR, ".env"))
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_int(name: str, default: int, *, min_value: int = 1, max_value: Optional[int] = None) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = int(raw.strip())
+    except ValueError:
+        warnings.warn(f"Invalid integer for {name}; using default {default}.", RuntimeWarning, stacklevel=2)
+        return default
+    if val < min_value:
+        return min_value
+    if max_value is not None and val > max_value:
+        return max_value
+    return val
+
+
+def _env_float(name: str, default: float, *, min_value: float = 0.1, max_value: Optional[float] = None) -> float:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = float(raw.strip())
+    except ValueError:
+        warnings.warn(f"Invalid float for {name}; using default {default}.", RuntimeWarning, stacklevel=2)
+        return default
+    if val < min_value:
+        return min_value
+    if max_value is not None and val > max_value:
+        return max_value
+    return val
+
+
+def _env_optional(name: str) -> Optional[str]:
+    val = (os.getenv(name) or "").strip()
+    return val or None
+
 
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
 IS_PRODUCTION = ENVIRONMENT == "production"
@@ -26,11 +72,10 @@ else:
     SECRET_KEY = _raw_secret
 
 JWT_ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
+ACCESS_TOKEN_EXPIRE_MINUTES = _env_int("ACCESS_TOKEN_EXPIRE_MINUTES", 60, min_value=5, max_value=10080)
 
 COOKIE_NAME = os.getenv("AUTH_COOKIE_NAME", "medstash_access_token").strip() or "medstash_access_token"
-_default_cookie_secure = "true" if (IS_PRODUCTION or IS_VERCEL) else "false"
-COOKIE_SECURE = os.getenv("COOKIE_SECURE", _default_cookie_secure).strip().lower() in ("1", "true", "yes")
+COOKIE_SECURE = _env_bool("COOKIE_SECURE", IS_PRODUCTION or IS_VERCEL)
 _default_samesite = "none" if (IS_PRODUCTION and not IS_VERCEL) else "lax"
 _raw_samesite = os.getenv("COOKIE_SAMESITE", _default_samesite).strip().lower()
 COOKIE_SAMESITE = _raw_samesite if _raw_samesite in ("lax", "strict", "none") else "lax"
@@ -48,14 +93,26 @@ for _vercel_host_var in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PROD
         if _origin not in CORS_ORIGINS:
             CORS_ORIGINS.append(_origin)
 
-_default_seed = "false" if IS_PRODUCTION else "true"
-SEED_DEMO_DATA: bool = os.getenv("SEED_DEMO_DATA", _default_seed).strip().lower() in ("1", "true", "yes")
+# Allow Vercel preview deployments safely via anchored regex (configurable via env)
+_default_origin_regex = r"^https://[a-zA-Z0-9-]+(\.vercel\.app)$"
+_raw_origin_regex = _env_optional("CORS_ORIGIN_REGEX")
+if _raw_origin_regex:
+    try:
+        re.compile(_raw_origin_regex)
+        CORS_ORIGIN_REGEX: Optional[str] = _raw_origin_regex
+    except re.error:
+        warnings.warn("Invalid CORS_ORIGIN_REGEX; falling back to default Vercel preview regex.", RuntimeWarning, stacklevel=2)
+        CORS_ORIGIN_REGEX = _default_origin_regex
+else:
+    CORS_ORIGIN_REGEX = _default_origin_regex
+
+SEED_DEMO_DATA: bool = _env_bool("SEED_DEMO_DATA", not IS_PRODUCTION)
 
 # Demo login is strictly forbidden in production regardless of env flags
 ENABLE_DEMO_LOGIN: bool = (
     not IS_PRODUCTION
     and SEED_DEMO_DATA
-    and os.getenv("ENABLE_DEMO_LOGIN", "true").strip().lower() in ("1", "true", "yes")
+    and _env_bool("ENABLE_DEMO_LOGIN", True)
 )
 
 _default_db_path = (
@@ -71,3 +128,57 @@ elif _raw_database_url.startswith("postgresql://") and "+psycopg" not in _raw_da
     DATABASE_URL = "postgresql+psycopg://" + _raw_database_url[len("postgresql://"):]
 else:
     DATABASE_URL = _raw_database_url
+
+# Optional External Provider Keys (missing keys gracefully skip that provider)
+LOCATIONIQ_API_KEY: Optional[str] = _env_optional("LOCATIONIQ_API_KEY")
+OPENCAGE_API_KEY: Optional[str] = _env_optional("OPENCAGE_API_KEY")
+GEOAPIFY_API_KEY: Optional[str] = _env_optional("GEOAPIFY_API_KEY")
+MAPBOX_ACCESS_TOKEN: Optional[str] = _env_optional("MAPBOX_ACCESS_TOKEN")
+FOURSQUARE_API_KEY: Optional[str] = _env_optional("FOURSQUARE_API_KEY")
+GOOGLE_PLACES_API_KEY: Optional[str] = _env_optional("GOOGLE_PLACES_API_KEY")
+OPENFDA_API_KEY: Optional[str] = _env_optional("OPENFDA_API_KEY")
+
+# Optional Cache & Observability Config
+REDIS_URL: Optional[str] = _env_optional("REDIS_URL")
+LOG_LEVEL: str = (os.getenv("LOG_LEVEL", "INFO").strip().upper()) or "INFO"
+SENTRY_DSN: Optional[str] = _env_optional("SENTRY_DSN")
+
+# Outbound HTTP, Failover & Protection Defaults
+OUTBOUND_HTTP_TIMEOUT_SECONDS: float = _env_float("OUTBOUND_HTTP_TIMEOUT_SECONDS", 4.5, min_value=0.5, max_value=30.0)
+GEOCODE_USER_AGENT: str = (
+    os.getenv("GEOCODE_USER_AGENT", "MedStash-Health-App/1.1 (contact: support@medstash.local)").strip()
+    or "MedStash-Health-App/1.1"
+)
+CACHE_TTL_SECONDS: int = _env_int("CACHE_TTL_SECONDS", 300, min_value=5, max_value=86400)
+CACHE_MAX_ITEMS: int = _env_int("CACHE_MAX_ITEMS", 512, min_value=32, max_value=10000)
+CIRCUIT_BREAKER_THRESHOLD: int = _env_int("CIRCUIT_BREAKER_THRESHOLD", 3, min_value=1, max_value=20)
+CIRCUIT_BREAKER_COOLDOWN_SECONDS: float = _env_float("CIRCUIT_BREAKER_COOLDOWN_SECONDS", 60.0, min_value=1.0, max_value=600.0)
+MAX_REQUEST_BODY_BYTES: int = _env_int("MAX_REQUEST_BODY_BYTES", 1024 * 1024, min_value=16384, max_value=20 * 1024 * 1024)
+RATE_LIMIT_ENABLED: bool = _env_bool("RATE_LIMIT_ENABLED", True)
+RATE_LIMIT_AUTH_PER_MIN: int = _env_int("RATE_LIMIT_AUTH_PER_MIN", 30, min_value=5, max_value=1000)
+RATE_LIMIT_GEO_PER_MIN: int = _env_int("RATE_LIMIT_GEO_PER_MIN", 60, min_value=5, max_value=1000)
+RATE_LIMIT_DEFAULT_PER_MIN: int = _env_int("RATE_LIMIT_DEFAULT_PER_MIN", 240, min_value=20, max_value=5000)
+
+
+def get_config_summary() -> Dict[str, object]:
+    """Return non-sensitive boot diagnostics showing which optional integrations are configured."""
+    return {
+        "environment": ENVIRONMENT,
+        "isProduction": IS_PRODUCTION,
+        "isVercel": IS_VERCEL,
+        "dbBackend": "sqlite" if DATABASE_URL.startswith("sqlite") else "postgresql",
+        "demoMode": SEED_DEMO_DATA,
+        "demoLoginEnabled": ENABLE_DEMO_LOGIN,
+        "redisConfigured": bool(REDIS_URL),
+        "rateLimitEnabled": RATE_LIMIT_ENABLED,
+        "corsOriginsCount": len(CORS_ORIGINS),
+        "optionalProviders": {
+            "locationiq": bool(LOCATIONIQ_API_KEY),
+            "opencage": bool(OPENCAGE_API_KEY),
+            "geoapify": bool(GEOAPIFY_API_KEY),
+            "mapbox": bool(MAPBOX_ACCESS_TOKEN),
+            "foursquare": bool(FOURSQUARE_API_KEY),
+            "googlePlaces": bool(GOOGLE_PLACES_API_KEY),
+            "openfda": bool(OPENFDA_API_KEY),
+        },
+    }

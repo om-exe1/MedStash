@@ -5,10 +5,21 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from .config import CORS_ORIGINS, DATABASE_URL, ENABLE_DEMO_LOGIN, IS_VERCEL, SEED_DEMO_DATA
+from .config import (
+    CORS_ORIGINS,
+    CORS_ORIGIN_REGEX,
+    DATABASE_URL,
+    ENABLE_DEMO_LOGIN,
+    IS_VERCEL,
+    SEED_DEMO_DATA,
+    get_config_summary,
+)
 from .database import Base, SessionLocal, engine, ensure_schema_updates
+from .middleware import SecurityAndTelemetryMiddleware
 from .routers import alerts, analytics, auth, medicines, notifications, pharmacies, reservations
 from .seed import seed_database
+from .services.cache import cache
+from .services.envelope import send_error
 
 logger = logging.getLogger("medstash.api")
 _init_lock = threading.Lock()
@@ -24,6 +35,7 @@ def initialize_database() -> None:
             seed_database(db, include_demo=SEED_DEMO_DATA)
         finally:
             db.close()
+        logger.info("MedStash backend initialized: %s", get_config_summary())
 
 
 @asynccontextmanager
@@ -39,23 +51,30 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(SecurityAndTelemetryMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
+    allow_origin_regex=CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Request-Id"],
+    expose_headers=["X-Request-Id", "X-Data-Source", "X-Provider", "X-Cache", "X-Fallback-Used"],
 )
 
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     logger.exception("Unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
-    return JSONResponse(
+    resp = send_error(
+        "INTERNAL_ERROR",
+        "An internal server error occurred. Please try again later.",
         status_code=500,
-        content={"detail": "An internal server error occurred. Please try again later."},
     )
+    req_id = getattr(request.state, "request_id", None)
+    if req_id:
+        resp.headers["X-Request-Id"] = req_id
+    return resp
 
 app.include_router(medicines.router)
 app.include_router(pharmacies.router)
@@ -83,5 +102,6 @@ def health_check():
         "demoMode": SEED_DEMO_DATA,
         "demoLoginEnabled": ENABLE_DEMO_LOGIN,
         "storageBackend": storage_backend,
+        "cacheBackend": cache.backend_name,
         "docs": "/docs",
     }
