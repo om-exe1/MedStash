@@ -275,11 +275,11 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({
         </div>
       </div>
 
-      {/* Overlapping Floating Pickup Preview Card (clearly labeled as Sample Preview) */}
+      {/* Compact Floating Pickup Preview Card (clearly labeled as Sample Preview) */}
       <motion.aside
         aria-label="Sample pickup hold preview"
         style={parallaxEnabled ? { x: cardX, y: cardY } : undefined}
-        className="relative z-20 mt-3 sm:mt-3 lg:mt-0 lg:absolute lg:-left-8 lg:-bottom-6 lg:w-[270px] surface-glass rounded-2xl p-3.5 shadow-contact-lg"
+        className="relative z-20 mt-3 surface-glass rounded-2xl p-3.5 shadow-contact-md"
       >
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="inline-flex items-center gap-1.5">

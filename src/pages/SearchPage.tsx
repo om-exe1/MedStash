@@ -677,7 +677,7 @@ export const SearchPage: React.FC = () => {
                     layoutId="search-category-pill"
                     transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
                     aria-hidden="true"
-                    className="absolute inset-0 rounded-xl bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                    className="absolute inset-0 rounded-xl bg-[#0F766E] shadow-contact-sm"
                   />
                 )}
                 <span className="relative z-10">{cat}</span>
@@ -744,7 +744,7 @@ export const SearchPage: React.FC = () => {
                       layoutId="search-view-pill"
                       transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
                       aria-hidden="true"
-                      className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                      className="absolute inset-0 rounded-lg bg-[#0F766E] shadow-contact-sm"
                     />
                   )}
                   <span className="relative z-10 inline-flex items-center gap-1.5">
@@ -767,7 +767,7 @@ export const SearchPage: React.FC = () => {
                       layoutId="search-view-pill"
                       transition={prefersReducedMotion ? { duration: 0 } : PILL_SPRING}
                       aria-hidden="true"
-                      className="absolute inset-0 rounded-lg bg-gradient-to-b from-navy-800 to-navy-900 shadow-contact-sm"
+                      className="absolute inset-0 rounded-lg bg-[#0F766E] shadow-contact-sm"
                     />
                   )}
                   <span className="relative z-10 inline-flex items-center gap-1.5">

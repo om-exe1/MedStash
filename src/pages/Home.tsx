@@ -218,7 +218,7 @@ export const Home: React.FC = () => {
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-10 space-y-14 sm:space-y-16">
         {/* Interactive 3D Hero Stage — balanced to fit cleanly above the fold */}
-        <section className="relative surface-glass rounded-3xl p-5 sm:p-8 lg:p-9 lg:pb-11">
+        <section className="relative surface-glass rounded-3xl p-5 sm:p-8 lg:p-9 lg:pb-12">
           {/* Clipped soft gradient backdrop inside rounded frame */}
           <div
             aria-hidden="true"
@@ -238,9 +238,9 @@ export const Home: React.FC = () => {
               </div>
 
               <div className="space-y-2.5">
-                <h1 className="text-3xl sm:text-4xl lg:text-[2.65rem] xl:text-[2.9rem] font-extrabold text-navy-900 tracking-tight leading-[1.1]">
+                <h1 className="text-3xl sm:text-4xl lg:text-[2.65rem] xl:text-[2.9rem] font-extrabold text-[#0F172A] tracking-tight leading-[1.12]">
                   Verify nearby medicine stock.
-                  <span className="block bg-gradient-to-r from-brand-700 via-brand-600 to-clinical-700 bg-clip-text text-transparent mt-1">
+                  <span className="block bg-gradient-to-r from-[#0F766E] via-[#0D9488] to-[#1D4ED8] bg-clip-text text-transparent mt-1 pb-1.5">
                     Reserve &amp; pick up effortlessly.
                   </span>
                 </h1>
