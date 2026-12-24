@@ -949,9 +949,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       const updated = await api.updateReservationStatus(id, "Picked Up");
       setReservations((prev) => prev.map((r) => (r.id === id ? updated : r)));
+      await syncPharmacyFromBackend(updated.pharmacyId);
       addToast(
         "Medication Dispensed",
-        `Pass ${updated.code} verified. ${updated.quantity}x ${updated.medicineName} handed to ${updated.patientName}.`,
+        `Pass ${updated.code} verified. ${updated.quantity}x ${updated.medicineName} handed to ${updated.patientName}. (Units were already deducted from stock when held.)`,
         "success"
       );
     } catch (err) {

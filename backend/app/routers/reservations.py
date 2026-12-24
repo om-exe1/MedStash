@@ -20,6 +20,7 @@ from ..schemas import (
 )
 from ..security import get_current_user, require_pharmacy_owner
 from ..services.freshness import record_inventory_change
+from ..services.holds import hold_event_bus
 
 router = APIRouter(prefix="/api/reservations", tags=["Reservations"])
 
@@ -278,12 +279,14 @@ def verify_reservation_qr(
         db.commit()
         db.expire(res)
         updated = db.query(Reservation).filter(Reservation.id == res.id).first()
+        serialized = _to_schema(updated)
+        hold_event_bus.publish(updated.pharmacy_id, "hold_handed_over", serialized.model_dump())
         return QrVerificationResponse(
             valid=True,
             alreadyVerified=False,
             canDispense=False,
             message=f"QR pickup verified & dispensed for {updated.patient_name} ({updated.code}).",
-            reservation=_to_schema(updated),
+            reservation=serialized,
         )
 
     return QrVerificationResponse(
@@ -537,7 +540,9 @@ def create_reservation(
         )
 
     db.refresh(reservation)
-    return _to_schema(reservation)
+    serialized = _to_schema(reservation)
+    hold_event_bus.publish(reservation.pharmacy_id, "hold_created", serialized.model_dump())
+    return serialized
 
 
 @router.patch("/{reservation_id}/status", response_model=ReservationSchema)
@@ -619,7 +624,12 @@ def update_reservation_status(
     db.commit()
     db.expire(res)
     updated = db.query(Reservation).filter(Reservation.id == reservation_id).first()
-    return _to_schema(updated)
+    serialized = _to_schema(updated)
+    if new_status == "Picked Up":
+        hold_event_bus.publish(updated.pharmacy_id, "hold_handed_over", serialized.model_dump())
+    elif new_status == "Cancelled":
+        hold_event_bus.publish(updated.pharmacy_id, "hold_cancelled", serialized.model_dump())
+    return serialized
 
 
 @router.delete("/{reservation_id}")
@@ -677,4 +687,9 @@ def delete_reservation(
         )
 
     db.commit()
+    hold_event_bus.publish(
+        res.pharmacy_id,
+        "hold_cancelled",
+        {"id": reservation_id, "pharmacyId": res.pharmacy_id, "medicineId": res.medicine_id},
+    )
     return {"message": f"Reservation {reservation_id} deleted"}

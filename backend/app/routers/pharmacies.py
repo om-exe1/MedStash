@@ -42,7 +42,7 @@ from ..services.geospatial import (
     to_geojson_point,
 )
 from ..services.pharmacy_helpers import lookup_barcode_with_fallback, upload_image_with_fallback
-from ..services.holds import reconcile_expired_holds
+from ..services.holds import hold_event_bus, reconcile_expired_holds
 
 router = APIRouter(prefix="/api/pharmacies", tags=["Pharmacies"])
 
@@ -1255,6 +1255,17 @@ def update_pharmacy_stock(
 
     db.commit()
     db.refresh(stock)
+    hold_event_bus.publish(
+        pharmacy_id,
+        "stock_updated",
+        {
+            "pharmacyId": pharmacy_id,
+            "medicineId": medicine_id,
+            "status": stock.status,
+            "quantity": stock.quantity,
+            "price": stock.price,
+        },
+    )
 
     freshness = compute_stock_freshness(stock, is_demo_pharmacy=bool(pharmacy.is_demo), now=now)
     return PharmacyStockSchema(

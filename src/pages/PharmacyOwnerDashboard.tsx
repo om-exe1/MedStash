@@ -274,9 +274,10 @@ export const PharmacyOwnerDashboard: React.FC = () => {
   const holdsEtagRef = useRef<string | null>(null);
   const addBtnRef = useRef<HTMLButtonElement>(null);
 
-  // Realtime SSE queue subscription with automatic ETag polling fallback on the Patient Pickups tab.
+  // Realtime SSE queue & inventory subscription across the entire Store Portal
+  // (with automatic ETag polling fallback on Patients / Inventory tabs and tab-focus refresh).
   useEffect(() => {
-    if (activeTab !== "patients" || !pharmacy?.id) {
+    if (!pharmacy?.id) {
       setQueueSyncMode("idle");
       return;
     }
@@ -285,16 +286,23 @@ export const PharmacyOwnerDashboard: React.FC = () => {
     let es: EventSource | null = null;
     let pollTimer: number | null = null;
 
+    const shouldPoll = activeTab === "patients" || activeTab === "inventory";
+
     const startPolling = () => {
-      if (cancelled || pollTimer !== null) return;
+      if (cancelled || pollTimer !== null || !shouldPoll) return;
       setQueueSyncMode("polling");
       const tick = async () => {
         if (cancelled) return;
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
         try {
-          const res = await api.pollPharmacyHolds("PENDING", holdsEtagRef.current);
-          if (cancelled) return;
-          if (res.etag) holdsEtagRef.current = res.etag;
-          if (!res.notModified) {
+          if (activeTab === "patients") {
+            const res = await api.pollPharmacyHolds("PENDING", holdsEtagRef.current);
+            if (cancelled) return;
+            if (res.etag) holdsEtagRef.current = res.etag;
+            if (!res.notModified) {
+              await refreshData();
+            }
+          } else {
             await refreshData();
           }
         } catch {
@@ -319,13 +327,14 @@ export const PharmacyOwnerDashboard: React.FC = () => {
         es.addEventListener("connected", () => {
           if (!cancelled) setQueueSyncMode("sse");
         });
-        const onHoldEvent = () => {
+        const onRealtimeEvent = () => {
           if (!cancelled) void refreshData();
         };
-        es.addEventListener("hold_created", onHoldEvent);
-        es.addEventListener("hold_handed_over", onHoldEvent);
-        es.addEventListener("hold_cancelled", onHoldEvent);
-        es.addEventListener("hold_expired", onHoldEvent);
+        es.addEventListener("hold_created", onRealtimeEvent);
+        es.addEventListener("hold_handed_over", onRealtimeEvent);
+        es.addEventListener("hold_cancelled", onRealtimeEvent);
+        es.addEventListener("hold_expired", onRealtimeEvent);
+        es.addEventListener("stock_updated", onRealtimeEvent);
         es.onerror = () => {
           es?.close();
           es = null;
@@ -336,10 +345,18 @@ export const PharmacyOwnerDashboard: React.FC = () => {
       }
     };
 
+    const onVisibilityChange = () => {
+      if (!cancelled && document.visibilityState === "visible") {
+        void refreshData();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     void connectSse();
 
     return () => {
       cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       if (es) es.close();
       if (pollTimer !== null) window.clearInterval(pollTimer);
     };
