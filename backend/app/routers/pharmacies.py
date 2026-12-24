@@ -198,14 +198,33 @@ def get_pharmacies(
         query = query.filter(Pharmacy.is_demo == False)  # noqa: E712
 
     target_medicine: Optional[Medicine] = None
-    if medicine_id and show_demo:
-        target_medicine = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+    demo_featured_meds: List[Medicine] = []
+    if show_demo:
+        # Include deterministic demo stock for the featured dataset_import medicines
+        # shown in the default 120-item catalog list so cards across Home/Search/Map
+        # show availability without inserting 60,000+ rows into PostgreSQL.
+        demo_featured_meds = (
+            db.query(Medicine)
+            .filter(Medicine.source == "dataset_import")
+            .order_by(Medicine.usage_count.desc(), Medicine.popular.desc(), Medicine.verified.desc(), Medicine.name.asc())
+            .limit(60)
+            .all()
+        )
+        if medicine_id:
+            target_medicine = db.query(Medicine).filter(Medicine.id == medicine_id).first()
 
     results = []
     for p in query.all():
         schema = _build_pharmacy_schema(p, lat, lng)
-        if target_medicine and p.is_demo and target_medicine.id not in schema.inventory:
-            schema.inventory[target_medicine.id] = build_demo_stock_schema(p.id, target_medicine)
+        if p.is_demo and show_demo:
+            for med in demo_featured_meds:
+                if med.id not in schema.inventory:
+                    schema.inventory[med.id] = build_demo_stock_schema(p.id, med)
+            if target_medicine and target_medicine.id not in schema.inventory:
+                # Only synthesize on-demand stock for dataset_import (or when explicitly requested);
+                # starter_seed rows are seeded directly in DB by seed_database().
+                if target_medicine.source == "dataset_import":
+                    schema.inventory[target_medicine.id] = build_demo_stock_schema(p.id, target_medicine)
         results.append(schema)
     if lat is not None and lng is not None:
         results.sort(key=lambda x: x.distance if x.distance is not None else float("inf"))
