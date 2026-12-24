@@ -107,7 +107,23 @@ export const MedicineDetails: React.FC = () => {
     return () => controller.abort();
   }, [id, userLocation?.lat, userLocation?.lng]);
 
-  const effectivePharmacies = medicinePharmacies ?? pharmacies;
+  const effectivePharmacies = useMemo(() => {
+    if (!medicinePharmacies) return pharmacies;
+    if (!id) return medicinePharmacies;
+    const contextById = new Map(pharmacies.map((p) => [p.id, p]));
+    return medicinePharmacies.map((mp) => {
+      const ctx = contextById.get(mp.id);
+      const ctxStock = ctx?.inventory?.[id];
+      if (!ctxStock) return mp;
+      return {
+        ...mp,
+        inventory: {
+          ...mp.inventory,
+          [id]: ctxStock,
+        },
+      };
+    });
+  }, [medicinePharmacies, pharmacies, id]);
 
   const sortedPharmacies = useMemo(() => {
     if (!medicine) return [];
@@ -142,7 +158,11 @@ export const MedicineDetails: React.FC = () => {
     return prices.length > 0 ? Math.min(...prices) : medicine.basePrice;
   }, [sortedPharmacies, medicine]);
 
-  if ((loadingMedicines || fetchingMedicine) && !medicine) {
+  const isResolvingMedicine = Boolean(
+    id && !medicine && !fetchMedicineError && (loadingMedicines || fetchingMedicine || fetchedMedicine?.id !== id)
+  );
+
+  if (isResolvingMedicine) {
     return (
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         <CardSkeletonGrid count={2} columns="grid-cols-1" variant="store" showColdStartHint />

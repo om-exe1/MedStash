@@ -183,6 +183,16 @@ async def _fetch_osm_pharmacies(lat: float, lng: float, radius_km: float) -> Lis
     return schemas
 
 
+def _get_featured_demo_medicines(db: Session) -> List[Medicine]:
+    return (
+        db.query(Medicine)
+        .filter(Medicine.source == "dataset_import")
+        .order_by(Medicine.usage_count.desc(), Medicine.popular.desc(), Medicine.verified.desc(), Medicine.name.asc())
+        .limit(60)
+        .all()
+    )
+
+
 @router.get("", response_model=List[PharmacySchema])
 def get_pharmacies(
     lat: Optional[float] = Query(None, ge=-90, le=90, description="Optional user latitude for distance sorting"),
@@ -203,13 +213,7 @@ def get_pharmacies(
         # Include deterministic demo stock for the featured dataset_import medicines
         # shown in the default 120-item catalog list so cards across Home/Search/Map
         # show availability without inserting 60,000+ rows into PostgreSQL.
-        demo_featured_meds = (
-            db.query(Medicine)
-            .filter(Medicine.source == "dataset_import")
-            .order_by(Medicine.usage_count.desc(), Medicine.popular.desc(), Medicine.verified.desc(), Medicine.name.asc())
-            .limit(60)
-            .all()
-        )
+        demo_featured_meds = _get_featured_demo_medicines(db)
         if medicine_id:
             target_medicine = db.query(Medicine).filter(Medicine.id == medicine_id).first()
 
@@ -1063,7 +1067,12 @@ def get_pharmacy_by_id(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pharmacy not found")
     reconcile_expired_holds(db, pharmacy_id=p.id)
     db.expire(p)
-    return _build_pharmacy_schema(p, lat, lng)
+    schema = _build_pharmacy_schema(p, lat, lng)
+    if p.is_demo and SEED_DEMO_DATA:
+        for med in _get_featured_demo_medicines(db):
+            if med.id not in schema.inventory:
+                schema.inventory[med.id] = build_demo_stock_schema(p.id, med)
+    return schema
 
 
 @router.put("/{pharmacy_id}/inventory/{medicine_id}", response_model=PharmacyStockSchema)
