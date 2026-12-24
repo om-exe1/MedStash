@@ -9,6 +9,7 @@ from .services.catalog_utils import (
     normalize_text,
     parse_active_ingredients,
 )
+from .services.demo_inventory import build_demo_stock_values
 
 INITIAL_MEDICINES = [
     {
@@ -430,6 +431,61 @@ def _normalize_legacy_demo_records(db: Session, now: datetime) -> None:
     db.commit()
 
 
+def _ensure_demo_starter_stock(db: Session, now: datetime) -> None:
+    """Ensure all curated starter_seed medicines (e.g. Crocin Advance 500) have demo stock in demo stores.
+
+    Never modifies existing stock rows (preserving initial demo scenarios and live owner updates),
+    and never touches real partner pharmacies (is_demo=False).
+    """
+    demo_ids = [p["id"] for p in DEMO_PHARMACIES]
+    demo_stores = (
+        db.query(Pharmacy.id)
+        .filter(Pharmacy.id.in_(demo_ids), Pharmacy.is_demo == True)  # noqa: E712
+        .all()
+    )
+    if not demo_stores:
+        return
+    store_ids = [row[0] for row in demo_stores]
+
+    starter_meds = (
+        db.query(Medicine)
+        .filter(Medicine.source == "starter_seed")
+        .all()
+    )
+    if not starter_meds:
+        return
+
+    existing_pairs = {
+        (row[0], row[1])
+        for row in db.query(PharmacyStock.pharmacy_id, PharmacyStock.medicine_id)
+        .filter(PharmacyStock.pharmacy_id.in_(store_ids))
+        .all()
+    }
+
+    rows_to_insert = []
+    for pharm_id in store_ids:
+        for med in starter_meds:
+            if (pharm_id, med.id) in existing_pairs:
+                continue
+            vals = build_demo_stock_values(pharm_id, med)
+            vals["last_updated_at"] = now
+            rows_to_insert.append(vals)
+
+    if not rows_to_insert:
+        return
+
+    dialect_name = db.bind.dialect.name if db.bind is not None else "sqlite"
+    if dialect_name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        db.execute(pg_insert(PharmacyStock.__table__).values(rows_to_insert).on_conflict_do_nothing())
+    else:
+        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+        db.execute(sqlite_insert(PharmacyStock.__table__).values(rows_to_insert).on_conflict_do_nothing())
+    db.commit()
+
+
 def seed_database(db: Session, include_demo: bool = True) -> None:
     """Seed reference medicines and, when explicitly enabled, clearly labeled demo pharmacies and accounts."""
     seed_medicines_catalog(db)
@@ -466,6 +522,8 @@ def seed_database(db: Session, include_demo: bool = True) -> None:
         db.commit()
     else:
         _normalize_legacy_demo_records(db, now)
+
+    _ensure_demo_starter_stock(db, now)
 
     default_hash = hash_password(DEMO_DEFAULT_PASSWORD)
     for u_data in INITIAL_USERS:

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -14,7 +14,8 @@ import {
 } from "lucide-react";
 import { PharmacyCard } from "../components/PharmacyCard";
 import { useApp } from "../context/AppContext";
-import { haversineDistance } from "../services/api";
+import { Medicine, Pharmacy } from "../types/domain";
+import { api, haversineDistance, isAbortError } from "../services/api";
 import { RxBadge } from "../components/ui/Badge";
 import {
   CardSkeletonGrid,
@@ -39,12 +40,78 @@ export const MedicineDetails: React.FC = () => {
   } = useApp();
 
   const [sortOption, setSortOption] = useState<"price" | "distance" | "rating">("price");
+  const [fetchedMedicine, setFetchedMedicine] = useState<Medicine | null>(null);
+  const [fetchingMedicine, setFetchingMedicine] = useState<boolean>(false);
+  const [fetchMedicineError, setFetchMedicineError] = useState<string | null>(null);
+  const [medicinePharmacies, setMedicinePharmacies] = useState<Pharmacy[] | null>(null);
+  const [loadingMedPharmacies, setLoadingMedPharmacies] = useState<boolean>(false);
 
-  const medicine = medicines.find((m) => m.id === id);
+  const contextMedicine = medicines.find((m) => m.id === id);
+  const medicine = contextMedicine || (fetchedMedicine?.id === id ? fetchedMedicine : undefined);
+
+  // Load any medicine outside the initial 120 popular items (all 12,000+ catalog medicines)
+  useEffect(() => {
+    if (!id || contextMedicine) {
+      setFetchMedicineError(null);
+      setFetchingMedicine(false);
+      return;
+    }
+    const controller = new AbortController();
+    setFetchingMedicine(true);
+    setFetchMedicineError(null);
+    api
+      .getMedicineById(id, { signal: controller.signal })
+      .then((med) => {
+        if (!controller.signal.aborted) {
+          setFetchedMedicine(med);
+        }
+      })
+      .catch((err) => {
+        if (controller.signal.aborted || isAbortError(err)) return;
+        setFetchedMedicine(null);
+        setFetchMedicineError(err instanceof Error ? err.message : "Could not load medicine record");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setFetchingMedicine(false);
+        }
+      });
+    return () => controller.abort();
+  }, [id, contextMedicine]);
+
+  // Fetch per-medicine pharmacy stock so all 12,000+ catalog items show live availability in demo stores
+  useEffect(() => {
+    if (!id) {
+      setMedicinePharmacies(null);
+      return;
+    }
+    const controller = new AbortController();
+    setLoadingMedPharmacies(true);
+    api
+      .getPharmacies(userLocation, { signal: controller.signal, medicineId: id })
+      .then((pharms) => {
+        if (!controller.signal.aborted) {
+          setMedicinePharmacies(pharms);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setMedicinePharmacies(null);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoadingMedPharmacies(false);
+        }
+      });
+    return () => controller.abort();
+  }, [id, userLocation?.lat, userLocation?.lng]);
+
+  const effectivePharmacies = medicinePharmacies ?? pharmacies;
 
   const sortedPharmacies = useMemo(() => {
     if (!medicine) return [];
-    const list = pharmacies.map((p) => {
+    const list = effectivePharmacies.map((p) => {
       const dist =
         p.lat != null && p.lng != null && userLocation
           ? haversineDistance(userLocation.lat, userLocation.lng, p.lat, p.lng)
@@ -65,7 +132,7 @@ export const MedicineDetails: React.FC = () => {
       if (sortOption === "distance") return distA - distB;
       return (b.rating ?? -1) - (a.rating ?? -1);
     });
-  }, [pharmacies, medicine, userLocation, sortOption]);
+  }, [effectivePharmacies, medicine, userLocation, sortOption]);
 
   const lowestPrice = useMemo(() => {
     if (!medicine) return 0;
@@ -75,7 +142,7 @@ export const MedicineDetails: React.FC = () => {
     return prices.length > 0 ? Math.min(...prices) : medicine.basePrice;
   }, [sortedPharmacies, medicine]);
 
-  if (loadingMedicines && !medicine) {
+  if ((loadingMedicines || fetchingMedicine) && !medicine) {
     return (
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         <CardSkeletonGrid count={2} columns="grid-cols-1" variant="store" showColdStartHint />
@@ -83,12 +150,12 @@ export const MedicineDetails: React.FC = () => {
     );
   }
 
-  if (medicinesError && !medicine) {
+  if ((medicinesError || fetchMedicineError) && !medicine) {
     return (
       <main className="max-w-4xl mx-auto px-4 py-12">
         <ErrorState
           title="Unable to Load Medication Record"
-          message={medicinesError}
+          message={fetchMedicineError || medicinesError || "Could not load medicine record."}
           onRetry={() => refreshData()}
         />
       </main>
@@ -278,7 +345,7 @@ export const MedicineDetails: React.FC = () => {
               message={pharmaciesError}
               onRetry={() => refreshData()}
             />
-          ) : loadingPharmacies && sortedPharmacies.length === 0 ? (
+          ) : (loadingPharmacies || loadingMedPharmacies) && sortedPharmacies.length === 0 ? (
             <CardSkeletonGrid count={3} columns="grid-cols-1" variant="store" showColdStartHint />
           ) : sortedPharmacies.length === 0 ? (
             <EmptyState

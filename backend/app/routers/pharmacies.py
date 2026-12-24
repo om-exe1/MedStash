@@ -27,6 +27,7 @@ from ..schemas import (
 )
 from ..security import require_pharmacy_owner
 from .alerts import dispatch_stock_availability_alerts
+from ..services.demo_inventory import build_demo_stock_schema
 from ..services.envelope import attach_meta_headers, build_meta, send_success, wants_envelope
 from ..services.freshness import (
     compute_stock_freshness,
@@ -186,6 +187,7 @@ async def _fetch_osm_pharmacies(lat: float, lng: float, radius_km: float) -> Lis
 def get_pharmacies(
     lat: Optional[float] = Query(None, ge=-90, le=90, description="Optional user latitude for distance sorting"),
     lng: Optional[float] = Query(None, ge=-180, le=180, description="Optional user longitude for distance sorting"),
+    medicine_id: Optional[str] = Query(None, description="Optional medicine ID to ensure demo catalog stock is included"),
     include_demo: Optional[bool] = Query(None, description="Include demo seed pharmacies (defaults to server demo setting)"),
     db: Session = Depends(get_db),
 ):
@@ -195,7 +197,16 @@ def get_pharmacies(
     if not show_demo:
         query = query.filter(Pharmacy.is_demo == False)  # noqa: E712
 
-    results = [_build_pharmacy_schema(p, lat, lng) for p in query.all()]
+    target_medicine: Optional[Medicine] = None
+    if medicine_id and show_demo:
+        target_medicine = db.query(Medicine).filter(Medicine.id == medicine_id).first()
+
+    results = []
+    for p in query.all():
+        schema = _build_pharmacy_schema(p, lat, lng)
+        if target_medicine and p.is_demo and target_medicine.id not in schema.inventory:
+            schema.inventory[target_medicine.id] = build_demo_stock_schema(p.id, target_medicine)
+        results.append(schema)
     if lat is not None and lng is not None:
         results.sort(key=lambda x: x.distance if x.distance is not None else float("inf"))
     return results
@@ -419,6 +430,17 @@ def compare_pharmacies_for_medicine(
                 isLive=is_live,
                 isDemo=bool(stock_row.is_demo or pharm.is_demo),
             )
+        elif pharm.is_demo and SEED_DEMO_DATA and not verified_only:
+            stock_schema = build_demo_stock_schema(pharm.id, medicine)
+            freshness_tier = "demo"
+            freshness_label = stock_schema.freshnessLabel
+            age_minutes = None
+            is_live = False
+            source_label = stock_schema.updateSourceLabel
+            avail_status = stock_schema.status
+            price = stock_schema.price
+            qty = stock_schema.quantity
+            can_reserve = True
 
         if in_stock_only and not can_reserve:
             continue

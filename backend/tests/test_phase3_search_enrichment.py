@@ -60,11 +60,12 @@ def _ensure_phase3_seed() -> None:
                 )
             )
             _db.flush()
-        if (
-            not _db.query(PharmacyStock)
+        existing_stock = (
+            _db.query(PharmacyStock)
             .filter(PharmacyStock.pharmacy_id == "xyz-pharmacy", PharmacyStock.medicine_id == "calpol-650")
             .first()
-        ):
+        )
+        if not existing_stock:
             _db.add(
                 PharmacyStock(
                     pharmacy_id="xyz-pharmacy",
@@ -80,6 +81,11 @@ def _ensure_phase3_seed() -> None:
                     is_demo=True,
                 )
             )
+            _db.commit()
+        elif existing_stock.price != 28.0 or existing_stock.quantity != 30:
+            existing_stock.price = 28.0
+            existing_stock.quantity = 30
+            existing_stock.status = "Available"
             _db.commit()
 
 

@@ -7,8 +7,10 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ..config import SEED_DEMO_DATA
 from ..database import get_db
 from ..models import Medicine, Notification, Pharmacy, PharmacyStock, Reservation, User
+from ..services.demo_inventory import build_demo_stock_values
 from ..schemas import (
     QrVerificationRequest,
     QrVerificationResponse,
@@ -360,6 +362,28 @@ def create_reservation(
     medicine = db.query(Medicine).filter(Medicine.id == data.medicineId).first()
     if not medicine:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Medicine not found")
+
+    # For extended reference catalog items (dataset_import) at demo stores only,
+    # materialize a deterministic demo stock row on demand so all 12,000+ catalog
+    # medicines can be reserved without bloating GET /api/pharmacies.
+    if SEED_DEMO_DATA and pharmacy.is_demo and (medicine.source == "dataset_import"):
+        existing_stock = (
+            db.query(PharmacyStock.pharmacy_id)
+            .filter(
+                PharmacyStock.pharmacy_id == data.pharmacyId,
+                PharmacyStock.medicine_id == data.medicineId,
+            )
+            .first()
+        )
+        if not existing_stock:
+            demo_vals = build_demo_stock_values(data.pharmacyId, medicine)
+            now_init = datetime.now(timezone.utc)
+            try:
+                with db.begin_nested():
+                    db.add(PharmacyStock(**demo_vals, last_updated_at=now_init))
+                    db.flush()
+            except IntegrityError:
+                pass
 
     # Atomic conditional stock deduction prevents overselling under concurrent requests
     updated_rows = (

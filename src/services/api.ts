@@ -592,10 +592,18 @@ export const api = {
   // Pharmacies
   async getPharmacies(
     coords?: { lat: number; lng: number } | null,
-    options?: ApiRequestOptions
+    options?: ApiRequestOptions & { medicineId?: string }
   ): Promise<Pharmacy[]> {
-    const qs = coords ? `?lat=${coords.lat}&lng=${coords.lng}` : "";
-    return apiRequest<Pharmacy[]>(`/pharmacies${qs}`, options);
+    const params = new URLSearchParams();
+    if (coords) {
+      params.set("lat", String(coords.lat));
+      params.set("lng", String(coords.lng));
+    }
+    if (options?.medicineId) {
+      params.set("medicine_id", options.medicineId);
+    }
+    const qs = params.toString();
+    return apiRequest<Pharmacy[]>(`/pharmacies${qs ? `?${qs}` : ""}`, options);
   },
 
   async getPharmacyById(

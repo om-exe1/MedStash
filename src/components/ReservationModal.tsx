@@ -76,7 +76,11 @@ export const ReservationModal: React.FC = () => {
   if (!reservationModalTarget) return null;
 
   const { medicine, pharmacy: targetPharmacy } = reservationModalTarget;
-  const pharmacy = pharmacies.find((p) => p.id === targetPharmacy.id) || targetPharmacy;
+  const contextPharmacy = pharmacies.find((p) => p.id === targetPharmacy.id);
+  const pharmacy =
+    contextPharmacy && contextPharmacy.inventory?.[medicine.id]
+      ? contextPharmacy
+      : targetPharmacy;
   const stock = pharmacy.inventory?.[medicine.id];
   const stockQty = stock?.quantity ?? 0;
   const maxAllowedQty = Math.min(10, stockQty);
