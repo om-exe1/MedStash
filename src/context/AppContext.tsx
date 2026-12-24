@@ -15,6 +15,7 @@ import { api, ApiError, isAbortError } from "../services/api";
 export type { Reservation, ToastItem, NotificationItem, UserProfile };
 
 export type LocationSource = "gps" | "manual" | "unset";
+export type ConnectionState = "connecting" | "waking" | "online" | "offline";
 
 interface AppContextType {
   theme: "light" | "dark";
@@ -36,6 +37,8 @@ interface AppContextType {
   pharmaciesError: string | null;
   reservationsError: string | null;
   backendConnected: boolean;
+  connectionState: ConnectionState;
+  wakeAttempt: number;
   demoMode: boolean;
   demoLoginEnabled: boolean;
   storageBackend: string | null;
@@ -168,6 +171,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [pharmaciesError, setPharmaciesError] = useState<string | null>(null);
   const [reservationsError, setReservationsError] = useState<string | null>(null);
   const [backendConnected, setBackendConnected] = useState<boolean>(false);
+  const [connectionState, setConnectionState] = useState<ConnectionState>("connecting");
+  const [wakeAttempt, setWakeAttempt] = useState<number>(0);
   const [demoMode, setDemoMode] = useState<boolean>(false);
 
   const currentUserRef = React.useRef<UserProfile | null>(null);
@@ -178,6 +183,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const medicinesAbortRef = React.useRef<AbortController | null>(null);
   const pharmaciesAbortRef = React.useRef<AbortController | null>(null);
   const authDataAbortRef = React.useRef<AbortController | null>(null);
+  const refreshInFlightRef = React.useRef<Promise<void> | null>(null);
+  const connectionStateRef = React.useRef<ConnectionState>("connecting");
   const [demoLoginEnabled, setDemoLoginEnabled] = useState<boolean>(false);
   const [storageBackend, setStorageBackend] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
@@ -218,6 +225,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   React.useEffect(() => {
     userLocationRef.current = userLocation;
   }, [userLocation]);
+
+  React.useEffect(() => {
+    connectionStateRef.current = connectionState;
+  }, [connectionState]);
   const [locationName, setLocationName] = useState<string>(() => {
     try {
       const stored = localStorage.getItem(LOCATION_NAME_STORAGE_KEY);
@@ -367,6 +378,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     pharmaciesAbortRef.current?.abort();
     authDataAbortRef.current?.abort();
     setBackendConnected(false);
+    setConnectionState("offline");
     setDemoMode(false);
     setDemoLoginEnabled(false);
     setApiError(message);
@@ -381,34 +393,117 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLoadingReservations(false);
   };
 
-  const refreshData = async (coordsOverride?: { lat: number; lng: number } | null) => {
-    setIsRefreshing(true);
-    try {
-      const health = await api.checkHealth();
-      const online = health.status === "online";
-      if (!online) {
-        markBackendOffline("Backend returned an unexpected health status.");
+  const waitWithAbort = (ms: number, signal?: AbortSignal): Promise<void> =>
+    new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException("The operation was aborted.", "AbortError"));
         return;
       }
-      setBackendConnected(true);
-      setDemoMode(Boolean(health.demoMode));
-      setDemoLoginEnabled(Boolean(health.demoLoginEnabled));
-      setApiError(null);
-    } catch (err) {
-      markBackendOffline(err instanceof Error ? err.message : "Backend API unreachable");
-      return;
+      const timer = window.setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        window.clearTimeout(timer);
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+
+  const probeHealthWithWakeUp = async (
+    signal?: AbortSignal,
+    maxAttempts: number = 4
+  ): Promise<Awaited<ReturnType<typeof api.checkHealth>>> => {
+    const slowHintTimer = window.setTimeout(() => {
+      if (!signal?.aborted && connectionStateRef.current !== "online") {
+        setConnectionState("waking");
+      }
+    }, 3200);
+
+    let lastError: unknown = null;
+    try {
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (signal?.aborted) {
+          throw new DOMException("The operation was aborted.", "AbortError");
+        }
+        setWakeAttempt(attempt);
+        if (attempt > 1) {
+          setConnectionState("waking");
+        }
+        try {
+          // Give the first attempt 25s, subsequent cold-start attempts 35s each.
+          const timeoutMs = attempt === 1 ? 25000 : 35000;
+          const health = await api.checkHealth({ signal, timeoutMs, retries: 0 });
+          if (health.status === "online") {
+            return health;
+          }
+          lastError = new Error("Backend returned an unexpected health status.");
+        } catch (err) {
+          if (isAbortError(err) && signal?.aborted) {
+            throw err;
+          }
+          lastError = err;
+          const isRetryableWakeError =
+            err instanceof ApiError
+              ? err.isRetryable
+              : true;
+          if (!isRetryableWakeError || attempt >= maxAttempts) {
+            throw err;
+          }
+        }
+        if (attempt < maxAttempts) {
+          const backoffMs = Math.min(2000 * attempt, 6000);
+          await waitWithAbort(backoffMs, signal);
+        }
+      }
+      throw lastError instanceof Error ? lastError : new Error("Backend API unreachable");
     } finally {
-      setIsRefreshing(false);
+      window.clearTimeout(slowHintTimer);
+    }
+  };
+
+  const refreshData = async (coordsOverride?: { lat: number; lng: number } | null) => {
+    if (refreshInFlightRef.current) {
+      return refreshInFlightRef.current;
     }
 
-    const activeCoords =
-      coordsOverride !== undefined ? coordsOverride : userLocationRef.current;
+    const run = async () => {
+      setIsRefreshing(true);
+      setApiError(null);
+      if (connectionStateRef.current !== "online") {
+        setConnectionState("waking");
+      }
+      try {
+        const health = await probeHealthWithWakeUp(undefined, 3);
+        setBackendConnected(true);
+        setConnectionState("online");
+        setWakeAttempt(0);
+        setDemoMode(Boolean(health.demoMode));
+        setDemoLoginEnabled(Boolean(health.demoLoginEnabled));
+        setStorageBackend(health.storageBackend || null);
+        setApiError(null);
+      } catch (err) {
+        markBackendOffline(err instanceof Error ? err.message : "Backend API unreachable");
+        return;
+      } finally {
+        setIsRefreshing(false);
+      }
 
-    await Promise.allSettled([
-      fetchMedicinesAuthoritative(),
-      fetchPharmaciesAuthoritative(activeCoords),
-      loadAuthenticatedData(currentUserRef.current),
-    ]);
+      const activeCoords =
+        coordsOverride !== undefined ? coordsOverride : userLocationRef.current;
+
+      await Promise.allSettled([
+        fetchMedicinesAuthoritative(),
+        fetchPharmaciesAuthoritative(activeCoords),
+        loadAuthenticatedData(currentUserRef.current),
+      ]);
+    };
+
+    const promise = run().finally(() => {
+      refreshInFlightRef.current = null;
+    });
+    refreshInFlightRef.current = promise;
+    return promise;
   };
 
   useEffect(() => {
@@ -421,10 +516,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setLoadingPharmacies(true);
       setMedicinesError(null);
       setPharmaciesError(null);
+      setConnectionState("connecting");
 
-      const [healthRes, meRes, medsRes, pharmsRes] = await Promise.allSettled([
-        api.checkHealth({ signal: bootstrapController.signal }),
-        api.getMe({ signal: bootstrapController.signal }),
+      let health: Awaited<ReturnType<typeof api.checkHealth>>;
+      try {
+        // Probe lightweight /api/health first so a sleeping Render container receives
+        // a single wake-up request instead of 4 parallel requests that all time out.
+        health = await probeHealthWithWakeUp(bootstrapController.signal, 4);
+      } catch (err) {
+        if (cancelled || (isAbortError(err) && bootstrapController.signal.aborted)) {
+          return;
+        }
+        setAuthLoading(false);
+        markBackendOffline(err instanceof Error ? err.message : "Backend API unreachable");
+        return;
+      }
+
+      if (cancelled) return;
+
+      setBackendConnected(true);
+      setConnectionState("online");
+      setWakeAttempt(0);
+      setDemoMode(Boolean(health.demoMode));
+      setDemoLoginEnabled(Boolean(health.demoLoginEnabled));
+      setStorageBackend(health.storageBackend || null);
+      setApiError(null);
+
+      const [meRes, medsRes, pharmsRes] = await Promise.allSettled([
+        api.getMe({ signal: bootstrapController.signal, retries: 0 }),
         api.getMedicines(undefined, { signal: bootstrapController.signal }),
         api.getPharmacies(initialCoords, { signal: bootstrapController.signal }),
       ]);
@@ -435,23 +554,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentUserRef.current = authenticatedUser;
       setCurrentUser(authenticatedUser);
       setAuthLoading(false);
-
-      if (healthRes.status === "rejected" || healthRes.value.status !== "online") {
-        const offlineMsg =
-          healthRes.status === "rejected"
-            ? healthRes.reason instanceof Error
-              ? healthRes.reason.message
-              : "Backend API unreachable"
-            : "Backend returned an unexpected health status.";
-        markBackendOffline(offlineMsg);
-        return;
-      }
-
-      setBackendConnected(true);
-      setDemoMode(Boolean(healthRes.value.demoMode));
-      setDemoLoginEnabled(Boolean(healthRes.value.demoLoginEnabled));
-      setStorageBackend(healthRes.value.storageBackend || null);
-      setApiError(null);
 
       if (medsRes.status === "fulfilled") {
         setMedicinesList(medsRes.value);
@@ -508,6 +610,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.removeEventListener("medstash-session-expired", handleSessionExpired);
     };
   }, []);
+
+  // Automatically recover when offline (on browser online, tab refocus, and periodic probe)
+  useEffect(() => {
+    if (connectionState !== "offline") return;
+
+    let cancelled = false;
+    let probeInFlight = false;
+
+    const tryAutoRecover = async () => {
+      if (cancelled || probeInFlight || refreshInFlightRef.current) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+
+      probeInFlight = true;
+      try {
+        const health = await api.checkHealth({ timeoutMs: 20000, retries: 0 });
+        if (!cancelled && health.status === "online") {
+          await refreshData();
+        }
+      } catch {
+        // Stay offline and let the next scheduled probe retry silently
+      } finally {
+        probeInFlight = false;
+      }
+    };
+
+    const intervalId = window.setInterval(tryAutoRecover, 15000);
+    const onOnline = () => {
+      void tryAutoRecover();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void tryAutoRecover();
+      }
+    };
+
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [connectionState]);
 
   const reverseGeocode = async (lat: number, lng: number): Promise<string> => {
     try {
@@ -1030,6 +1178,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         pharmaciesError,
         reservationsError,
         backendConnected,
+        connectionState,
+        wakeAttempt,
         demoMode,
         demoLoginEnabled,
         storageBackend,

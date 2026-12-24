@@ -58,6 +58,7 @@ class WebGLErrorBoundary extends Component<
 
 interface Hero3DShowcaseProps {
   backendConnected: boolean;
+  connectionState?: "connecting" | "waking" | "online" | "offline";
   medicines: Medicine[];
   pharmacies: Pharmacy[];
   loadingMedicines: boolean;
@@ -65,6 +66,7 @@ interface Hero3DShowcaseProps {
 
 export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({
   backendConnected,
+  connectionState,
   medicines,
   pharmacies,
   loadingMedicines,
@@ -175,11 +177,19 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({
               className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
                 backendConnected
                   ? "bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]"
+                  : connectionState === "connecting" || connectionState === "waking"
+                  ? "bg-[#E6F4F1] text-[#115E59] border-[#99F6E4]"
                   : "bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]"
               }`}
             >
               <Activity size={12} aria-hidden="true" />
-              {backendConnected ? "API Live" : "Offline"}
+              {backendConnected
+                ? "API Live"
+                : connectionState === "waking"
+                ? "Waking up…"
+                : connectionState === "connecting"
+                ? "Connecting…"
+                : "Offline"}
             </span>
           </div>
         </div>
@@ -247,7 +257,9 @@ export const Hero3DShowcase: React.FC<Hero3DShowcaseProps> = ({
               })
             ) : (
               <div className="sm:col-span-2 bg-white border border-[#E2E8F0] rounded-xl p-2.5 text-xs text-[#475569] text-center">
-                Connect to MedStash backend to view real-time inventory.
+                {connectionState === "connecting" || connectionState === "waking"
+                  ? "Connecting to MedStash backend — inventory will appear automatically…"
+                  : "Connect to MedStash backend to view real-time inventory."}
               </div>
             )}
           </div>

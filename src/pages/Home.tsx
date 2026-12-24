@@ -173,6 +173,7 @@ export const Home: React.FC = () => {
     loadingMedicines,
     medicinesError,
     backendConnected,
+    connectionState,
     pharmacies,
     isMedicineSaved,
     toggleSaveMedicine,
@@ -306,6 +307,7 @@ export const Home: React.FC = () => {
             <div className="lg:col-span-6 xl:col-span-5">
               <Hero3DShowcase
                 backendConnected={backendConnected}
+                connectionState={connectionState}
                 medicines={medicines}
                 pharmacies={pharmacies}
                 loadingMedicines={loadingMedicines}

@@ -90,8 +90,30 @@ const ProtectedRoute: React.FC<{
 };
 
 function ConnectionBanner() {
-  const { backendConnected, apiError, isRefreshing, refreshData } = useApp();
-  if (backendConnected || !apiError) return null;
+  const { backendConnected, connectionState, wakeAttempt, apiError, isRefreshing, refreshData } = useApp();
+
+  if (connectionState === "waking") {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="bg-[#E6F4F1] border-b border-[#99F6E4] px-4 py-2.5 text-xs text-[#115E59]"
+      >
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <RefreshCw size={14} className="text-[#0F766E] shrink-0 animate-spin" aria-hidden="true" />
+            <span>
+              <strong className="font-bold">Waking up MedStash API:</strong>{" "}
+              Starting the server after idle sleep (usually 30–60s). Live data will load automatically
+              {wakeAttempt > 1 ? ` (attempt ${wakeAttempt})` : ""}…
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (backendConnected || connectionState === "connecting" || !apiError) return null;
 
   return (
     <div role="alert" className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 text-xs text-amber-950">
@@ -99,7 +121,8 @@ function ConnectionBanner() {
         <div className="flex items-center gap-2">
           <AlertTriangle size={15} className="text-amber-700 shrink-0" aria-hidden="true" />
           <span>
-            <strong className="font-bold">API Disconnected:</strong> {apiError}
+            <strong className="font-bold">API Disconnected:</strong> {apiError}{" "}
+            <span className="text-amber-800/80">(Auto-retrying in background)</span>
           </span>
         </div>
         <button

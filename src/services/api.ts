@@ -42,7 +42,8 @@ export const API_CONFIG = {
   baseUrl: API_BASE,
   fallbackUrl: API_FALLBACK_BASE,
   baseUrls: API_BASES,
-  timeoutMs: 15000,
+  timeoutMs: 30000,
+  wakeUpTimeoutMs: 65000,
   isConfiguredExternal: Boolean(rawPrimaryUrl),
 } as const;
 
@@ -107,6 +108,25 @@ export type ApiErrorCode =
 export interface ApiRequestOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  retries?: number;
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal | null): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("The operation was aborted.", "AbortError"));
+      return;
+    }
+    const timer = globalThis.setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      globalThis.clearTimeout(timer);
+      reject(new DOMException("The operation was aborted.", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 // Memory-only bearer token slot for non-cookie environments (never persisted to storage)
@@ -194,16 +214,18 @@ function defaultStatusMessage(status: number): string {
 
 async function apiRequest<T>(
   path: string,
-  init?: RequestInit & { timeoutMs?: number; allowOfflineCache?: boolean }
+  init?: RequestInit & { timeoutMs?: number; allowOfflineCache?: boolean; retries?: number }
 ): Promise<T> {
   const {
     timeoutMs = API_CONFIG.timeoutMs,
     signal: externalSignal,
     allowOfflineCache = false,
+    retries,
     ...fetchInit
   } = init || {};
   const method = (fetchInit.method || "GET").toUpperCase();
   const isSafeRead = method === "GET" || method === "HEAD";
+  const maxRetries = isSafeRead ? Math.max(0, retries ?? 1) : 0;
 
   const headers = new Headers(fetchInit.headers || {});
   if (!headers.has("Accept")) {
@@ -222,124 +244,138 @@ async function apiRequest<T>(
   let lastErr: unknown = null;
   const candidateBases = isSafeRead ? API_CONFIG.baseUrls : [API_CONFIG.baseUrl];
 
-  for (let i = 0; i < candidateBases.length; i++) {
-    const base = candidateBases[i];
-    const controller = new AbortController();
-    let timedOut = false;
-    const timerId = globalThis.setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs);
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    let shouldRetryAttempt = false;
 
-    const onExternalAbort = () => controller.abort();
-    if (externalSignal) {
-      if (externalSignal.aborted) {
-        globalThis.clearTimeout(timerId);
-        throw new DOMException("The operation was aborted.", "AbortError");
-      }
-      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
-    }
+    for (let i = 0; i < candidateBases.length; i++) {
+      const base = candidateBases[i];
+      const controller = new AbortController();
+      let timedOut = false;
+      const timerId = globalThis.setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
 
-    let res: Response;
-    try {
-      res = await fetch(`${base}${path}`, {
-        ...fetchInit,
-        headers,
-        credentials: "include",
-        signal: controller.signal,
-      });
-    } catch (err) {
-      globalThis.clearTimeout(timerId);
-      externalSignal?.removeEventListener("abort", onExternalAbort);
-      if (externalSignal?.aborted || (isAbortError(err) && !timedOut)) {
-        throw err;
-      }
-      lastErr = timedOut
-        ? new ApiError(
-            "The MedStash API request timed out while waking up. Please try again.",
-            408,
-            "TIMEOUT"
-          )
-        : new ApiError(
-            "Unable to reach the MedStash API server. Please ensure the backend is running.",
-            0,
-            "NETWORK_ERROR"
-          );
-      if (i + 1 < candidateBases.length) continue;
-      break;
-    } finally {
-      globalThis.clearTimeout(timerId);
-      externalSignal?.removeEventListener("abort", onExternalAbort);
-    }
-
-    const contentType = res.headers.get("content-type") || "";
-    if (contentType.includes("text/html")) {
-      lastErr = new ApiError(
-        "API returned HTML instead of JSON. Verify backend deployment or VITE_API_BASE_URL configuration.",
-        502,
-        "BAD_GATEWAY"
-      );
-      if (isSafeRead && i + 1 < candidateBases.length) continue;
-      throw lastErr;
-    }
-
-    if (!res.ok) {
-      // Retry secondary deploy ONLY for transient 5xx/408 errors on safe reads
-      if (isSafeRead && [408, 502, 503, 504].includes(res.status) && i + 1 < candidateBases.length) {
-        lastErr = new ApiError(defaultStatusMessage(res.status), res.status);
-        continue;
-      }
-
-      let detail = defaultStatusMessage(res.status);
-      let details: unknown;
-      try {
-        const errBody = await res.json();
-        details = errBody?.detail ?? errBody?.error?.message;
-        if (typeof errBody?.detail === "string" && errBody.detail.trim()) {
-          detail = errBody.detail;
-        } else if (typeof errBody?.error?.message === "string" && errBody.error.message.trim()) {
-          detail = errBody.error.message;
-        } else {
-          const formatted = formatValidationErrors(errBody?.detail);
-          if (formatted) {
-            detail = formatted;
-          }
+      const onExternalAbort = () => controller.abort();
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          globalThis.clearTimeout(timerId);
+          throw new DOMException("The operation was aborted.", "AbortError");
         }
-      } catch {
-        // Non-JSON error body; keep status-specific fallback
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
       }
 
-      if (
-        res.status === 401 &&
-        !path.startsWith("/auth/login") &&
-        !path.startsWith("/auth/register") &&
-        !path.startsWith("/auth/demo-login") &&
-        !path.startsWith("/auth/me") &&
-        typeof window !== "undefined"
-      ) {
-        window.dispatchEvent(new CustomEvent("medstash-session-expired", { detail }));
+      let res: Response;
+      try {
+        res = await fetch(`${base}${path}`, {
+          ...fetchInit,
+          headers,
+          credentials: "include",
+          signal: controller.signal,
+        });
+      } catch (err) {
+        globalThis.clearTimeout(timerId);
+        externalSignal?.removeEventListener("abort", onExternalAbort);
+        if (externalSignal?.aborted || (isAbortError(err) && !timedOut)) {
+          throw err;
+        }
+        lastErr = timedOut
+          ? new ApiError(
+              "The MedStash API request timed out while waking up. Please try again.",
+              408,
+              "TIMEOUT"
+            )
+          : new ApiError(
+              "Unable to reach the MedStash API server. Please ensure the backend is running.",
+              0,
+              "NETWORK_ERROR"
+            );
+        shouldRetryAttempt = true;
+        if (i + 1 < candidateBases.length) continue;
+        break;
+      } finally {
+        globalThis.clearTimeout(timerId);
+        externalSignal?.removeEventListener("abort", onExternalAbort);
       }
 
-      throw new ApiError(detail, res.status, statusToErrorCode(res.status), details);
+      const contentType = res.headers.get("content-type") || "";
+      if (contentType.includes("text/html")) {
+        lastErr = new ApiError(
+          "API returned HTML instead of JSON. Verify backend deployment or VITE_API_BASE_URL configuration.",
+          502,
+          "BAD_GATEWAY"
+        );
+        if (isSafeRead && i + 1 < candidateBases.length) continue;
+        throw lastErr;
+      }
+
+      if (!res.ok) {
+        // Retry transient 5xx/408 errors on safe reads (fallback deploy first, then backoff retry)
+        if (isSafeRead && [408, 502, 503, 504].includes(res.status)) {
+          lastErr = new ApiError(defaultStatusMessage(res.status), res.status);
+          shouldRetryAttempt = true;
+          if (i + 1 < candidateBases.length) continue;
+          if (attempt < maxRetries) break;
+          throw lastErr;
+        }
+
+        let detail = defaultStatusMessage(res.status);
+        let details: unknown;
+        try {
+          const errBody = await res.json();
+          details = errBody?.detail ?? errBody?.error?.message;
+          if (typeof errBody?.detail === "string" && errBody.detail.trim()) {
+            detail = errBody.detail;
+          } else if (typeof errBody?.error?.message === "string" && errBody.error.message.trim()) {
+            detail = errBody.error.message;
+          } else {
+            const formatted = formatValidationErrors(errBody?.detail);
+            if (formatted) {
+              detail = formatted;
+            }
+          }
+        } catch {
+          // Non-JSON error body; keep status-specific fallback
+        }
+
+        if (
+          res.status === 401 &&
+          !path.startsWith("/auth/login") &&
+          !path.startsWith("/auth/register") &&
+          !path.startsWith("/auth/demo-login") &&
+          !path.startsWith("/auth/me") &&
+          typeof window !== "undefined"
+        ) {
+          window.dispatchEvent(new CustomEvent("medstash-session-expired", { detail }));
+        }
+
+        throw new ApiError(detail, res.status, statusToErrorCode(res.status), details);
+      }
+
+      const headerSource = res.headers.get("X-Data-Source") as DataSourceKind | null;
+      const headerProvider = res.headers.get("X-Provider") || (i > 0 ? "fallback_deploy" : "medstash_api");
+      const headerCached = res.headers.get("X-Cache") === "HIT";
+      if (headerSource) {
+        emitApiMeta(i > 0 ? "fallback_api" : headerSource, headerProvider, headerCached);
+      } else if (i > 0) {
+        emitApiMeta("fallback_api", "fallback_deploy", false);
+      }
+
+      if (res.status === 204) {
+        return undefined as T;
+      }
+      const payload = (await res.json()) as T;
+      if (isSafeRead && allowOfflineCache) {
+        writeOfflineCache(path, payload);
+      }
+      return payload;
     }
 
-    const headerSource = res.headers.get("X-Data-Source") as DataSourceKind | null;
-    const headerProvider = res.headers.get("X-Provider") || (i > 0 ? "fallback_deploy" : "medstash_api");
-    const headerCached = res.headers.get("X-Cache") === "HIT";
-    if (headerSource) {
-      emitApiMeta(i > 0 ? "fallback_api" : headerSource, headerProvider, headerCached);
-    } else if (i > 0) {
-      emitApiMeta("fallback_api", "fallback_deploy", false);
+    if (shouldRetryAttempt && attempt < maxRetries) {
+      await sleepWithAbort(1500 * (attempt + 1), externalSignal);
+      continue;
     }
-
-    if (res.status === 204) {
-      return undefined as T;
-    }
-    const payload = (await res.json()) as T;
-    if (isSafeRead && allowOfflineCache) {
-      writeOfflineCache(path, payload);
-    }
-    return payload;
+    break;
   }
 
   // Read-only offline cache fallback (never fakes writes!)

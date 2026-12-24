@@ -33,6 +33,7 @@ export const Navbar: React.FC = () => {
     logout,
     reservations,
     backendConnected,
+    connectionState,
     demoMode,
     locationName,
     isLocating,
@@ -56,10 +57,19 @@ export const Navbar: React.FC = () => {
 
   const unifiedBadge = useMemo(() => {
     if (!backendConnected) {
+      if (connectionState === "connecting" || connectionState === "waking") {
+        return {
+          label: connectionState === "waking" ? "Waking API" : "Connecting",
+          mobileLabel: connectionState === "waking" ? "Waking up server…" : "Connecting to API…",
+          title: "MedStash backend is starting up; data will load automatically",
+          className: "bg-[#E6F4F1] text-[#115E59] border-[#99F6E4]",
+          kind: "fallback" as const,
+        };
+      }
       return {
         label: "Offline",
         mobileLabel: "API Offline",
-        title: "Backend API unreachable",
+        title: "Backend API unreachable — retrying automatically",
         className: "bg-alert-coral-bg text-alert-coral-ink border-alert-coral-border",
         kind: "offline" as const,
       };
@@ -98,7 +108,7 @@ export const Navbar: React.FC = () => {
       className: "bg-emeraldTrust-50 text-emeraldTrust-700 border-emeraldTrust-100",
       kind: "live" as const,
     };
-  }, [backendConnected, demoMode, apiMeta]);
+  }, [backendConnected, connectionState, demoMode, apiMeta]);
 
   const location = useLocation();
   const navigate = useNavigate();
