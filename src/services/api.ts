@@ -131,9 +131,15 @@ function sleepWithAbort(ms: number, signal?: AbortSignal | null): Promise<void> 
 
 // Memory-only bearer token slot for non-cookie environments (never persisted to storage)
 let inMemoryAuthToken: string | null = null;
+let authGeneration = 0;
+
+export function bumpAuthGeneration(): void {
+  authGeneration += 1;
+}
 
 export function setInMemoryAuthToken(token: string | null): void {
   inMemoryAuthToken = token;
+  authGeneration += 1;
 }
 
 export class ApiError extends Error {
@@ -226,6 +232,7 @@ async function apiRequest<T>(
   const method = (fetchInit.method || "GET").toUpperCase();
   const isSafeRead = method === "GET" || method === "HEAD";
   const maxRetries = isSafeRead ? Math.max(0, retries ?? 1) : 0;
+  const reqAuthGen = authGeneration;
 
   const headers = new Headers(fetchInit.headers || {});
   if (!headers.has("Accept")) {
@@ -340,6 +347,7 @@ async function apiRequest<T>(
 
         if (
           res.status === 401 &&
+          reqAuthGen === authGeneration &&
           !path.startsWith("/auth/login") &&
           !path.startsWith("/auth/register") &&
           !path.startsWith("/auth/demo-login") &&

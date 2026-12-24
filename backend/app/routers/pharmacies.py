@@ -252,7 +252,7 @@ async def get_nearby_pharmacies(
 ):
     """Multi-tier nearby discovery: DB partner stores -> Overpass/Geoapify/Mapbox -> explicit demo fallback."""
     if not (math.isfinite(lat) and math.isfinite(lng)):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Coordinates must be finite numbers.")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Coordinates must be finite numbers.")
     if not is_valid_coord(lat, lng):
         empty_meta = build_meta(source="live", provider="coord_guard", attempted_providers=[])
         attach_meta_headers(response, empty_meta)

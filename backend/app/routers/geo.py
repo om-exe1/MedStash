@@ -35,7 +35,7 @@ async def forward_geocode(
     try:
         res = await geocode_forward(q, db=db)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
 
     if not res.get("result"):
         return send_success(None, res.get("meta"), status_code=200)
@@ -51,7 +51,7 @@ async def reverse_geocode(
     """Reverse-geocode GPS coordinates to a locality label via multi-API failover chain (cached 24h)."""
     if not (math.isfinite(lat) and math.isfinite(lng)) or not is_valid_coord(lat, lng):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Invalid coordinates: expected finite lat in [-90,90], lng in [-180,180], not (0,0).",
         )
     res = await geocode_reverse(lat, lng, db=db)
@@ -76,7 +76,7 @@ async def route_eta(
         and is_valid_coord(toLat, toLng)
     ):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Invalid origin or destination coordinates.",
         )
 

@@ -5,6 +5,8 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   build: {
+    // Lazy-loaded Three.js WebGL engine chunk (three-vendor) is ~752 kB minified (193 kB gzipped).
+    chunkSizeWarningLimit: 800,
     rollupOptions: {
       output: {
         manualChunks: {
@@ -12,6 +14,7 @@ export default defineConfig({
           "motion-vendor": ["motion"],
           "leaflet-vendor": ["leaflet"],
           "icons-vendor": ["lucide-react"],
+          "three-vendor": ["three"],
         },
       },
     },

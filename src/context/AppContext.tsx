@@ -10,7 +10,7 @@ import {
   ToastItem,
   UserProfile,
 } from "../types/domain";
-import { api, ApiError, isAbortError } from "../services/api";
+import { api, ApiError, bumpAuthGeneration, isAbortError } from "../services/api";
 
 export type { Reservation, ToastItem, NotificationItem, UserProfile };
 
@@ -742,7 +742,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const loginWithCredentials = async (email: string, password: string): Promise<UserProfile> => {
+    authDataAbortRef.current?.abort();
+    bumpAuthGeneration();
     const auth = await api.login(email, password);
+    bumpAuthGeneration();
     currentUserRef.current = auth.user;
     setCurrentUser(auth.user);
     await loadAuthenticatedData(auth.user);
@@ -762,7 +765,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const loginAsDemo = async (role: "patient" | "pharmacy_owner"): Promise<UserProfile> => {
+    authDataAbortRef.current?.abort();
+    bumpAuthGeneration();
     const auth = await api.demoLogin(role);
+    bumpAuthGeneration();
     currentUserRef.current = auth.user;
     setCurrentUser(auth.user);
     await loadAuthenticatedData(auth.user);
@@ -793,7 +799,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     lat?: number;
     lng?: number;
   }): Promise<UserProfile> => {
+    authDataAbortRef.current?.abort();
+    bumpAuthGeneration();
     const auth = await api.register(data);
+    bumpAuthGeneration();
     currentUserRef.current = auth.user;
     setCurrentUser(auth.user);
     if (auth.user.role === "pharmacy_owner") {
@@ -812,11 +821,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logout = async () => {
+    authDataAbortRef.current?.abort();
+    bumpAuthGeneration();
     try {
       await api.logout();
     } catch {
       // Clear local session state even if network request fails
     }
+    bumpAuthGeneration();
     currentUserRef.current = null;
     setCurrentUser(null);
     setReservations([]);

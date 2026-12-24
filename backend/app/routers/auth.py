@@ -64,7 +64,7 @@ def _set_auth_cookie(response: Response, token: str) -> None:
 def _validate_password_strength(password: str) -> None:
     if len(password) < 8 or not any(c.isalpha() for c in password) or not any(c.isdigit() for c in password):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Password must be at least 8 characters and include both letters and numbers",
         )
 
@@ -74,7 +74,7 @@ def register(request: UserRegisterRequest, response: Response, db: Session = Dep
     """Register a new patient or pharmacy owner with bcrypt-hashed password and HttpOnly JWT session."""
     clean_email = request.email.strip().lower()
     if not EMAIL_REGEX.match(clean_email):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid email address format")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid email address format")
 
     _validate_password_strength(request.password)
 
@@ -88,12 +88,12 @@ def register(request: UserRegisterRequest, response: Response, db: Session = Dep
     if request.role == "pharmacy_owner":
         if not request.pharmacyName or not request.pharmacyAddress or not request.pharmacyArea:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Pharmacy name, address, and area are required for pharmacy owner registration",
             )
         if request.lat is None or request.lng is None:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Valid latitude and longitude coordinates are required for pharmacy registration",
             )
 
@@ -249,7 +249,7 @@ async def google_oauth_login(
     id_token = (payload.idToken or "").strip()
     if not id_token:
         raise StructuredHTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Google ID token is required.",
             error_code="OAUTH_INVALID_TOKEN",
         )
